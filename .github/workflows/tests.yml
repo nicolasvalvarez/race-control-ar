@@ -10,7 +10,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install LuaJIT
         run: sudo apt-get update && sudo apt-get install -y luajit
@@ -40,7 +40,7 @@ jobs:
       - name: Package Content Manager ZIP
         run: bash scripts/package.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: race-control-ar-zip
           path: dist/*.zip
@@ -52,7 +52,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Verify Tag Matches manifest.ini Version
         run: |
           V=$(sed -n 's/^VERSION *= *//p' src/race_control_ar/manifest.ini | tr -d '\r')
