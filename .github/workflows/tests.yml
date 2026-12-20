@@ -1,0 +1,68 @@
+name: CI & Release
+
+on:
+  push:
+    branches: ["main", "master"]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LuaJIT
+        run: sudo apt-get update && sudo apt-get install -y luajit
+
+      - name: Security Check (no private league_profile.ini committed)
+        run: |
+          if [ -f "src/race_control_ar/league_profile.ini" ]; then
+            echo "ERROR: Private league_profile.ini must not be committed!"
+            exit 1
+          fi
+
+      - name: Verify LuaJIT Syntax on All Lua Files
+        run: |
+          for f in $(find src tests -name '*.lua'); do
+            luajit -bl "$f" > /dev/null
+          done
+
+      - name: Verify manifest.ini and core/profile.lua Versions Match
+        run: |
+          MV=$(sed -n 's/^VERSION *= *//p' src/race_control_ar/manifest.ini | tr -d '\r')
+          PV=$(sed -n 's/.*version = "\([^"]*\)".*/\1/p' src/race_control_ar/core/profile.lua | head -n1)
+          test "$MV" = "$PV" || { echo "Version mismatch: manifest=$MV vs profile=$PV"; exit 1; }
+
+      - name: Run LuaJIT Unit Tests
+        run: luajit tests/run_tests.lua
+
+      - name: Package Content Manager ZIP
+        run: bash scripts/package.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: race-control-ar-zip
+          path: dist/*.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Tag Matches manifest.ini Version
+        run: |
+          V=$(sed -n 's/^VERSION *= *//p' src/race_control_ar/manifest.ini | tr -d '\r')
+          test "v$V" = "${GITHUB_REF_NAME}" || { echo "Tag ${GITHUB_REF_NAME} != manifest v$V"; exit 1; }
+      - name: Package Release ZIP
+        run: bash scripts/package.sh
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/*.zip --title "Race Control Argentina ${GITHUB_REF_NAME}" \
+            --notes "Instalación: arrastrar el archivo .zip a Content Manager e instalar. Ver README.md para configuración." \
+            || gh release upload "${GITHUB_REF_NAME}" dist/*.zip --clobber

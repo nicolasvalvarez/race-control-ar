@@ -1,0 +1,72 @@
+# ==============================================================================
+# Race Control Argentina (@race_control_ar) - .gitignore
+# ==============================================================================
+
+# 1. Configuración privada de liga / servidor (NUNCA subir a GitHub)
+#    Solo se versiona src/race_control_ar/league_profile.example.ini
+league_profile.ini
+**/league_profile.ini
+server_cfg.ini
+entry_list.ini
+stewards*.ini
+admins*.ini
+.env
+.env.*
+*.secret
+secrets.*
+*.pem
+*.key
+*.p12
+*.pfx
+*credentials*
+*webhook*
+*.local.*
+
+# 2. Logs, reportes de comisariato y telemetría local (pueden contener datos de pilotos)
+logs/*.txt
+logs/*.csv
+logs/*.log
+**/logs/*.txt
+**/logs/*.csv
+**/logs/*.log
+!logs/.gitkeep
+!**/logs/.gitkeep
+reports/
+*.log
+*_trace.csv
+*_excursions.csv
+
+# 3. Paquetes compilados / releases locales (generados por scripts/package o CI)
+dist/
+build/
+_temp*/
+_stage_pkg/
+*.zip
+*.rar
+*.7z
+
+# 4. Archivos editables pesados / branding crudo local
+*.psd
+*.ai
+*.xcf
+identidad/
+
+# 5. Archivos temporales de Assetto Corsa / CSP / Content Manager
+*.bak
+*.tmp
+settings.ini.bak
+*_config.lua
+*_memory.lua
+
+# 6. Sistema operativo, editores y caches de herramientas locales
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+.agents/
+CLAUDE.md
+AGENTS.md
+graphify-out/

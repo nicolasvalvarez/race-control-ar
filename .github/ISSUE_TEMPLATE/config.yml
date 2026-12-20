@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Reportar vulnerabilidad de seguridad
+    url: https://github.com/nicolasvalvarez/race-control-ar/security/advisories/new
+    about: Reportá fallos de seguridad o bypass de permisos de forma privada (ver SECURITY.md).
