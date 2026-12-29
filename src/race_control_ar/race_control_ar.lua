@@ -17,6 +17,7 @@ local events       = require('core.events')
 local session      = require('core.session')
 local bindings     = require('core.bindings')
 local raceState    = require('core.race_state')
+local ledger       = require('core.ledger')
 
 local bannerWidget = require('widgets.banner_widget')
 local lightsWidget = require('widgets.lights_widget')
@@ -55,11 +56,21 @@ local function init()
 
   safeCall("AuthInit", auth.init)
   safeCall("EventsInit", events.init, onMessageReceived)
+  events.setLedgerProvider(ledger.getDriverSummaries)
   safeCall("SessionInit", session.init)
 
   -- Limpieza automática al cambiar o reiniciar sesión (Práctica -> Qualy -> Carrera)
   session.onSessionReset(function(sessionName)
+    -- Auto-exportar el log antes de reiniciar si hubo eventos registrados
+    if profile.penalties and profile.penalties.autoExportOnReset and auth.isAuthorized() then
+      local log = events.getSessionLog()
+      if log and #log > 0 then
+        safeCall("AutoExpCSV", events.exportLog, "csv")
+        safeCall("AutoExpTXT", events.exportLog, "txt")
+      end
+    end
     auth.lock()
+    ledger.resetForNewSession()
     raceState.resetForNewSession()
     events.resetForNewSession(sessionName)
   end)
@@ -93,6 +104,7 @@ function script.update(dt)
   safeCall("SessionUpd", session.update, dt)
   safeCall("EventsUpd", events.update, dt)
   safeCall("RaceUpd", raceState.update, dt)
+  safeCall("LedgerUpd", ledger.update, dt)
   safeCall("BannerUpd", bannerWidget.update, dt)
 end
 

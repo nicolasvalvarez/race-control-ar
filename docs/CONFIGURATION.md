@@ -15,7 +15,7 @@
 - **`[SAFETY_CAR]`**: `VEHICLE_IDS` con los IDs o palabras clave del auto oficial de Safety Car.
 - **`[START_LIGHTS]`**: duración del semáforo apagado (`OFF_DURATION`), rango aleatorio de rojo (`RED_MIN` / `RED_MAX`) y duración de verde (`GREEN_DURATION`).
 - **`[NEUTRALIZATION]`**: límites por defecto de VSC/FCY, presets de velocidad (`SPEED_PRESETS`), período de gracia (`GRACE_SECONDS`), tolerancia y duración para detectar excesos (`SPEED_TOLERANCE`, `OVERSPEED_DURATION`, `OVERSPEED_COOLDOWN`) y rango del countdown automático opcional de Ending → Bandera Verde (`ENDING_COUNTDOWN_MIN`, `ENDING_COUNTDOWN_MAX`).
-- **`[PENALTIES]`**: catálogo de sanciones rápidas (`CATALOG`) y textos rápidos (`QUICK_TEXTS`) separados por `;`.
+- **`[PENALTIES]`**: catálogo de sanciones rápidas (`CATALOG`), textos rápidos (`QUICK_TEXTS`) separados por `;`, regla FIA de cumplimiento de DT/S&G bajo SC/VSC/FCY (`ALLOW_SERVE_UNDER_NEUTRALIZATION`), vueltas máximas antes de alerta de vencimiento (`MAX_LAPS_TO_SERVE`) y auto-exportación de logs al cambiar de sesión (`AUTO_EXPORT_ON_RESET`).
 - **`[STEWARDS]`**:
   - `STEAM_IDS`: lista de SteamID64 separados por coma con acceso automático de Comisario.
   - `STEWARD_NAMES`: nombres exactos de comisarios para validar eventos P2P en servidores sin `ServerScript`.

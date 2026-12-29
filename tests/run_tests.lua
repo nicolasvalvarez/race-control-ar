@@ -15,8 +15,8 @@ local mockOnlineHandlers = {}
 local mockTrackId = "monza"
 local mockPlayedAudio = {}
 local mockCars = {
-  [0] = { index = 0, isAdmin = false, isConnected = true, speedKmh = 75, splinePosition = 0.25, racePosition = 2, isInPitlane = false, carId = "safety_car", carName = "Safety Car" },
-  [1] = { index = 1, isAdmin = false, isConnected = true, speedKmh = 75, splinePosition = 0.23, racePosition = 1, isInPitlane = false, carId = "gt3_ferrari", carName = "Ferrari GT3" },
+  [0] = { index = 0, isAdmin = false, isConnected = true, speedKmh = 75, splinePosition = 0.25, racePosition = 2, lapCount = 4, isInPitlane = false, carId = "safety_car", carName = "Safety Car" },
+  [1] = { index = 1, isAdmin = false, isConnected = true, speedKmh = 75, splinePosition = 0.23, racePosition = 1, lapCount = 5, isInPitlane = false, carId = "gt3_ferrari", carName = "Ferrari GT3" },
 }
 
 ac = {
@@ -26,7 +26,7 @@ ac = {
     return copy
   end,
   getSim = function()
-    return { isOnlineRace = mockOnline, isAdmin = mockIsAdmin, windowWidth = 1920, windowHeight = 1080, carsCount = 2, trackLengthM = 5000 }
+    return { isOnlineRace = mockOnline, isAdmin = mockIsAdmin, windowWidth = 1920, windowHeight = 1080, carsCount = 2, trackLengthM = 5000, sessionTimeLeft = 1234 }
   end,
   isAdmin = function() return mockIsAdmin end,
   getUserSteamID = function() return "76561198000000001" end,
@@ -424,6 +424,127 @@ test("banner_widget caps visible banners to 3 with priority Flag > Penalty > Inf
   assert(vis[1].text == "YELLOW")
   assert(vis[2].text == "PEN 2")
   assert(vis[3].text == "PEN 1")
+end)
+
+-- 6. Tests de Fase 2: Steward Ledger, Pit-Tracking y Log Enriquecido
+local ledger = require('core.ledger')
+events.setLedgerProvider(ledger.getDriverSummaries)
+
+test("ledger: investigation -> penalty transition, cumulative time and revoke/NFA", function()
+  events.clearAllNotifications()
+  ledger.resetForNewSession()
+
+  local inv = ledger.openInvestigation("Piloto2", "CONTACTO EN CURVA 1")
+  assert(inv ~= nil and inv.status == ledger.STATUS.INVESTIGATING)
+
+  local pen = ledger.issuePenalty("Piloto2", "+5 SEGUNDOS", "CAUSAR COLISION", inv.id)
+  assert(pen ~= nil and pen.id == inv.id and pen.status == ledger.STATUS.PENDING and pen.timeSec == 5)
+
+  ledger.issuePenalty("Piloto2", "+10 SEGUNDOS", "EXCESO LIMITES")
+  local sums = ledger.getDriverSummaries()
+  assert(#sums == 1 and sums[1].driver == "Piloto2" and sums[1].totalTimeSec == 15)
+
+  local inv2 = ledger.openInvestigation("Piloto2", "OTRO INCIDENTE")
+  ledger.closeInvestigationNFA(inv2.id)
+  assert(inv2.status == ledger.STATUS.NFA)
+
+  ledger.revoke(pen.id)
+  local sumsAfter = ledger.getDriverSummaries()
+  assert(sumsAfter[1].totalTimeSec == 10)
+
+  -- issuePenalty rechaza "TODOS" y no sobrescribe registros ya revocados/NFA
+  local badPen = ledger.issuePenalty("TODOS", "+5 SEGUNDOS", "INVALID")
+  assert(badPen == nil)
+  local newPen = ledger.issuePenalty("Piloto2", "ADVERTENCIA", "AVISO", inv2.id)
+  assert(newPen ~= nil and newPen.id ~= inv2.id and inv2.status == ledger.STATUS.NFA)
+end)
+
+test("ledger: DT/S&G pit-tracking respects FIA neutralization rule and 3-lap overdue alert", function()
+  events.clearAllNotifications()
+  race.resetForNewSession()
+  ledger.resetForNewSession()
+  mockCars[1].lapCount = 5
+  mockCars[1].isInPitlane = false
+  mockCars[1].speedKmh = 75
+
+  -- Emitir DT en vuelta 5
+  local dtPen = ledger.issuePenalty("Piloto2", "DRIVE THROUGH", "SALIDA DE PISTA")
+  assert(dtPen.kind == ledger.KIND.DT and dtPen.status == ledger.STATUS.PENDING)
+
+  -- Bajo VSC activo, pasar por boxes NO cumple el DT (regla FIA)
+  race.toggleVSC()
+  mockCars[1].isInPitlane = true
+  ledger.update(1.0)
+  mockCars[1].isInPitlane = false
+  ledger.update(0.5)
+  assert(dtPen.status == ledger.STATUS.PENDING)
+
+  -- Retirar VSC -> pasar por boxes bajo verde SI cumple el DT
+  race.relaunchGreen()
+  mockCars[1].isInPitlane = true
+  ledger.update(1.0)
+  mockCars[1].isInPitlane = false
+  ledger.update(0.5)
+  assert(dtPen.status == ledger.STATUS.SERVED and dtPen.servedManual == false)
+
+  -- Stop & Go 10s: requiere detención >= 9.5s en boxes y alerta de vencimiento tras >3 vueltas
+  local sgPen = ledger.issuePenalty("Piloto2", "STOP & GO 10s", "CORTE DE CHICANE")
+  mockCars[1].lapCount = 9 -- 9 - 5 = 4 > 3 vueltas -> overdue
+  ledger.update(0.2)
+  assert(sgPen.overdue == true and sgPen.overdueAlerted == true)
+
+  -- Paso por boxes sin detenerse 10s (solo 2s) NO cumple S&G
+  mockCars[1].isInPitlane = true
+  mockCars[1].speedKmh = 60
+  ledger.update(0.2)
+  mockCars[1].speedKmh = 0
+  ledger.update(2.0)
+  mockCars[1].isInPitlane = false
+  mockCars[1].speedKmh = 75
+  ledger.update(0.2)
+  assert(sgPen.status == ledger.STATUS.PENDING)
+
+  -- Detención de 10s en boxes SI cumple S&G
+  mockCars[1].isInPitlane = true
+  mockCars[1].speedKmh = 60
+  ledger.update(0.2)
+  mockCars[1].speedKmh = 0
+  ledger.update(10.0)
+  mockCars[1].isInPitlane = false
+  mockCars[1].speedKmh = 75
+  ledger.update(0.2)
+  assert(sgPen.status == ledger.STATUS.SERVED)
+
+  mockCars[1].lapCount = 5
+end)
+
+test("events: enriched log includes lap, sessionTime, issuer, steamId and exports ledger summary", function()
+  events.clearSessionLog()
+  ledger.resetForNewSession()
+  mockCars[1].lapCount = 7
+
+  ledger.issuePenalty("Piloto2", "+5 SEGUNDOS", "TRACK LIMITS")
+  local log = events.getSessionLog()
+  assert(#log >= 1)
+  assert(log[1].lap == 7)
+  assert(log[1].steamId == "76561198000000099")
+  assert(log[1].sessionTime == "20:34")
+
+  local okCsv, csvName = events.exportLog("csv")
+  assert(okCsv == true and csvName ~= nil)
+  local fc = io.open("src/race_control_ar/logs/" .. csvName, "r")
+  local csvTxt = fc:read("*a"); fc:close(); os.remove("src/race_control_ar/logs/" .. csvName)
+  assert(csvTxt:find("Hora,Vuelta,TiempoSesion,Tipo,Emisor,Destino,SteamID,LimiteKmH,Mensaje", 1, true) ~= nil)
+  assert(csvTxt:find("76561198000000099", 1, true) ~= nil)
+
+  local okTxt, txtName = events.exportLog("txt")
+  assert(okTxt == true and txtName ~= nil)
+  local ft = io.open("src/race_control_ar/logs/" .. txtName, "r")
+  local txtBody = ft:read("*a"); ft:close(); os.remove("src/race_control_ar/logs/" .. txtName)
+  assert(txtBody:find("RESUMEN DE SANCIONES ACUMULADAS POR PILOTO", 1, true) ~= nil)
+  assert(txtBody:find("+5s", 1, true) ~= nil)
+
+  mockCars[1].lapCount = 5
 end)
 
 print(string.format("\nUNIT TEST SUMMARY: %d PASSED | %d FAILED", passed, failed))

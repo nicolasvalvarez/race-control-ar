@@ -50,8 +50,10 @@ end
 -- Variables de estado y upvalues declarados al inicio
 local activeNotifications = {}
 local sessionLog = {}
+local MAX_LOG_ENTRIES = 1000
 local myDriverName = ""
 local onMessageCallback = nil
+local ledgerSummaryProvider = nil
 
 local lastProcessedKey = ""
 local lastProcessedTime = 0
@@ -75,6 +77,59 @@ local function formatTimestamp()
   return (ok and ts) or "00:00:00"
 end
 
+local function formatSessionTime()
+  local sec = nil
+  pcall(function()
+    local sim = ac.getSim()
+    if sim and sim.sessionTimeLeft and sim.sessionTimeLeft >= 0 then
+      sec = sim.sessionTimeLeft
+    end
+  end)
+  if sec == nil then sec = os.clock() end
+  local total = math.max(0, math.floor(sec))
+  local m = math.floor(total / 60)
+  local s = total % 60
+  return string.format("%02d:%02d", m, s)
+end
+
+local function resolveTargetMeta(target)
+  local lap = 0
+  local steamId = ""
+  pcall(function()
+    local sim = ac.getSim()
+    if not sim or not sim.carsCount then return end
+    if target and target ~= "" and target ~= "TODOS" and target ~= "SESION" then
+      for i = 0, sim.carsCount - 1 do
+        if ac.getDriverName(i) == target then
+          local c = ac.getCar(i)
+          if c and c.lapCount then lap = c.lapCount end
+          if ac.getDriverSteamID then
+            steamId = tostring(ac.getDriverSteamID(i) or "")
+          end
+          return
+        end
+      end
+    end
+    -- Fallback: vuelta del puntero o del auto local
+    local bestPos = math.huge
+    for i = 0, sim.carsCount - 1 do
+      local c = ac.getCar(i)
+      if c and c.isConnected ~= false and c.lapCount then
+        local pos = c.racePosition or 0
+        if pos > 0 and pos < bestPos then
+          bestPos = pos
+          lap = c.lapCount
+        end
+      end
+    end
+    if lap == 0 then
+      local c0 = ac.getCar(0)
+      if c0 and c0.lapCount then lap = c0.lapCount end
+    end
+  end)
+  return lap, steamId
+end
+
 local function getTypeLabel(msgType)
   if msgType == EVENT_TYPES.FLAG then return "BANDERA"
   elseif msgType == EVENT_TYPES.PENALTY then return "SANCION"
@@ -86,26 +141,35 @@ local function getTypeLabel(msgType)
   return "EVENTO"
 end
 
-local function addLogEntry(msgType, severity, target, text, speedLimit, silent)
+local function addLogEntry(msgType, severity, target, text, speedLimit, silent, issuer)
+  local lap, steamId = resolveTargetMeta(target)
+  local resolvedIssuer = issuer
+  if not resolvedIssuer or resolvedIssuer == "" then
+    resolvedIssuer = "DIRECCION"
+  end
   local entry = {
-    time       = formatTimestamp(),
-    clock      = os.clock(),
-    type       = msgType,
-    typeLabel  = getTypeLabel(msgType),
-    severity   = severity or 0,
-    target     = target or "TODOS",
-    text       = text or "",
-    speedLimit = speedLimit or 0,
-    silent     = silent == true,
+    time        = formatTimestamp(),
+    sessionTime = formatSessionTime(),
+    clock       = os.clock(),
+    lap         = lap,
+    type        = msgType,
+    typeLabel   = getTypeLabel(msgType),
+    severity    = severity or 0,
+    issuer      = resolvedIssuer,
+    target      = target or "TODOS",
+    steamId     = steamId,
+    text        = text or "",
+    speedLimit  = speedLimit or 0,
+    silent      = silent == true,
   }
   table.insert(sessionLog, 1, entry)
-  if #sessionLog > 200 then
+  if #sessionLog > MAX_LOG_ENTRIES then
     table.remove(sessionLog)
   end
 end
 
 local function addSessionMarker(sessionName)
-  addLogEntry(EVENT_TYPES.SYSTEM, 0, "SESION", "--- INICIO DE SESION: " .. tostring(sessionName or "PISTA") .. " ---", 0, true)
+  addLogEntry(EVENT_TYPES.SYSTEM, 0, "SESION", "--- INICIO DE SESION: " .. tostring(sessionName or "PISTA") .. " ---", 0, true, "SISTEMA")
 end
 
 local function sanitizeFileSegment(str, fallback)
@@ -140,13 +204,16 @@ local function exportLog(format)
   end
 
   if format == "csv" then
-    f:write("Hora,Tipo,Destino,LimiteKmH,Mensaje\n")
+    f:write("Hora,Vuelta,TiempoSesion,Tipo,Emisor,Destino,SteamID,LimiteKmH,Mensaje\n")
     for i = #sessionLog, 1, -1 do
       local e = sessionLog[i]
       local cleanTxt = escapeCsvField(e.text or "")
       local cleanTgt = escapeCsvField(e.target or "TODOS")
-      f:write(string.format('"%s","%s","%s",%d,"%s"\n',
-        escapeCsvField(e.time), escapeCsvField(e.typeLabel), cleanTgt, e.speedLimit or 0, cleanTxt))
+      local cleanIss = escapeCsvField(e.issuer or "SISTEMA")
+      local cleanSid = escapeCsvField(e.steamId or "")
+      f:write(string.format('"%s",%d,"%s","%s","%s","%s","%s",%d,"%s"\n',
+        escapeCsvField(e.time), e.lap or 0, escapeCsvField(e.sessionTime or "00:00"),
+        escapeCsvField(e.typeLabel), cleanIss, cleanTgt, cleanSid, e.speedLimit or 0, cleanTxt))
     end
   else
     f:write("========================================================================\n")
@@ -156,8 +223,33 @@ local function exportLog(format)
     for i = #sessionLog, 1, -1 do
       local e = sessionLog[i]
       local limStr = (e.speedLimit and e.speedLimit > 0) and string.format(" [MAX %d km/h]", e.speedLimit) or ""
-      f:write(string.format("[%s] [%-8s] [%-16s] %s%s\n",
-        e.time, e.typeLabel, e.target or "TODOS", e.text or "", limStr))
+      local sidStr = (e.steamId and e.steamId ~= "") and (" (" .. e.steamId .. ")") or ""
+      f:write(string.format("[%s] [V%02d | %s] [%-8s] [%-14s -> %-16s%s] %s%s\n",
+        e.time, e.lap or 0, e.sessionTime or "00:00", e.typeLabel,
+        e.issuer or "SISTEMA", e.target or "TODOS", sidStr, e.text or "", limStr))
+    end
+
+    if ledgerSummaryProvider then
+      local okL, summaries = pcall(ledgerSummaryProvider)
+      if okL and summaries and #summaries > 0 then
+        f:write("\n------------------------------------------------------------------------\n")
+        f:write("  RESUMEN DE SANCIONES ACUMULADAS POR PILOTO\n")
+        f:write("------------------------------------------------------------------------\n")
+        for _, s in ipairs(summaries) do
+          local parts = {}
+          if s.totalTimeSec > 0 then table.insert(parts, string.format("+%ds", s.totalTimeSec)) end
+          if s.pendingDT > 0 then table.insert(parts, string.format("DT pend: %d", s.pendingDT)) end
+          if s.pendingSG > 0 then table.insert(parts, string.format("S&G pend: %d", s.pendingSG)) end
+          if s.servedCount > 0 then table.insert(parts, string.format("Cumplidas: %d", s.servedCount)) end
+          if s.investigatingCount > 0 then table.insert(parts, string.format("En inv: %d", s.investigatingCount)) end
+          if (s.warningsCount or 0) > 0 then table.insert(parts, string.format("Adv: %d", s.warningsCount)) end
+          if s.dq then table.insert(parts, "DQ") end
+          if #parts > 0 then
+            local sid = (s.steamId and s.steamId ~= "") and (" (" .. s.steamId .. ")") or ""
+            f:write(string.format("  %-20s%s : %s\n", s.driver, sid, table.concat(parts, " | ")))
+          end
+        end
+      end
     end
   end
 
@@ -192,10 +284,14 @@ local function playAudioForMessage(msgType, severity)
 end
 
 local function logStewardAlert(target, text, speedLimit)
-  addLogEntry(EVENT_TYPES.SYSTEM, 0, target or "TODOS", text or "", speedLimit or 0, true)
+  addLogEntry(EVENT_TYPES.SYSTEM, 0, target or "TODOS", text or "", speedLimit or 0, true, "SISTEMA")
 end
 
-local function processMessage(data, silent)
+local function setLedgerProvider(fn)
+  ledgerSummaryProvider = fn
+end
+
+local function processMessage(data, silent, issuer)
   if not data or not data.messageType then return end
 
   local msgType    = tonumber(data.messageType) or 0
@@ -235,14 +331,14 @@ local function processMessage(data, silent)
     end
     audio.stop()
     if not silent then
-      addLogEntry(msgType, severity, "TODOS", "Banderas / Pantalla limpiada", 0, false)
+      addLogEntry(msgType, severity, "TODOS", "Banderas / Pantalla limpiada", 0, false, issuer)
     end
     if onMessageCallback then onMessageCallback({ type = msgType, severity = severity, text = "" }) end
     return
   end
 
   if not silent and (isForMe or auth.isAuthorized()) then
-    addLogEntry(msgType, severity, target, msgTxt, speedLimit, false)
+    addLogEntry(msgType, severity, target, msgTxt, speedLimit, false, issuer)
   end
 
   if not isForMe then return end
@@ -323,7 +419,7 @@ local function sendMessage(messageType, targetDriver, messageText, severity, spe
   lastSentChatKey  = string.format("%d|%d|%s|%s", messageType, severity, targetDriver, messageText)
   lastSentChatTime = os.clock()
 
-  processMessage(packet, false)
+  processMessage(packet, false, myDriverName ~= "" and myDriverName or "COMISARIO")
 
   local okP, errP = pcall(function() if peerEventHandler then peerEventHandler(packet) end end)
   if not okP and ac and ac.warn then ac.warn("[RCA_Events] Error enviando peerEvent: " .. tostring(errP)) end
@@ -379,13 +475,14 @@ local function init(callback)
         if ac and ac.warn then ac.warn("[RCA_Security] Evento P2P rechazado: emisor no autorizado") end
         return
       end
-      processMessage(data, false)
+      local remoteIssuer = (sender and sender.index and ac.getDriverName(sender.index)) or "DIRECCION"
+      processMessage(data, false, remoteIssuer)
     end)
   end)
 
   pcall(function()
     serverEventHandler = ac.OnlineEvent(makeRCStruct("rcaRC"), function(_, data)
-      processMessage(data, false)
+      processMessage(data, false, "SERVIDOR")
     end, ac.SharedNamespace.ServerScript)
   end)
 
@@ -530,6 +627,7 @@ return {
   getSessionLog = function() return sessionLog end,
   clearSessionLog = function() sessionLog = {} end,
   logStewardAlert = logStewardAlert,
+  setLedgerProvider = setLedgerProvider,
   exportLog = exportLog,
   clearNotification = clearNotification,
   clearAllNotifications = clearAllNotifications,

@@ -7,12 +7,14 @@ local storage = require('core.storage')
 local audio   = require('core.audio')
 local events  = require('core.events')
 local session = require('core.session')
+local ledger  = require('core.ledger')
 
 local P = theme.PALETTE
 local cfg = storage.data
 local EVENT_TYPES = events.EVENT_TYPES
 
 local activeTab = "STATUS" -- "STATUS" | "SETTINGS"
+local showPenaltySummary = true
 local saveNotice = ""
 local saveNoticeTime = 0
 
@@ -25,6 +27,30 @@ local function drawStatusTab()
     cfg.soundMuted and "SILENCIADO" or (tostring(cfg.soundLevel or 6) .. "/10")), P.textSecondary)
 
   ui.separator()
+  local summaries = ledger.getDriverSummaries()
+  if #summaries > 0 then
+    if ui.checkbox("Mostrar resumen de sanciones e investigaciones", showPenaltySummary) then
+      showPenaltySummary = not showPenaltySummary
+    end
+    if showPenaltySummary then
+      for i = 1, math.min(#summaries, 5) do
+        local s = summaries[i]
+        local parts = {}
+        if s.totalTimeSec > 0 then table.insert(parts, string.format("+%ds", s.totalTimeSec)) end
+        if s.pendingDT > 0 then table.insert(parts, string.format("DT:%d", s.pendingDT)) end
+        if s.pendingSG > 0 then table.insert(parts, string.format("S&G:%d", s.pendingSG)) end
+        if s.investigatingCount > 0 then table.insert(parts, string.format("Inv:%d", s.investigatingCount)) end
+        if (s.warningsCount or 0) > 0 then table.insert(parts, string.format("Adv:%d", s.warningsCount)) end
+        if s.dq then table.insert(parts, "DQ") end
+        if #parts > 0 then
+          ui.textColored(string.format("  %s — %s", s.driver, table.concat(parts, " | ")),
+            s.overdueCount > 0 and P.red or P.amber)
+        end
+      end
+      ui.separator()
+    end
+  end
+
   comp.sectionTitle("HISTORIAL DE DIRECCION DE CARRERA", P.yellow)
 
   local log = events.getSessionLog()

@@ -8,6 +8,7 @@ local storage = require('core.storage')
 local auth    = require('core.auth')
 local events  = require('core.events')
 local race    = require('core.race_state')
+local ledger  = require('core.ledger')
 
 local P = theme.PALETTE
 local cfg = storage.data
@@ -202,26 +203,31 @@ local function drawDriversTab()
     local function renderRows()
       for i = 2, #connectedDrivers do
         local d = connectedDrivers[i]
-        local shortName = #d.name > 14 and (string.sub(d.name, 1, 12) .. "..") or d.name
+        local shortName = #d.name > 12 and (string.sub(d.name, 1, 10) .. "..") or d.name
         ui.textColored(string.format("[%d] %s", d.index, shortName), P.textPrimary)
-        ui.sameLine(142)
+        ui.sameLine(126)
 
-        if comp.button("DT##v3dt" .. i, vec2(34, 20), P.amberDark) then
-          events.sendMessage(EVENT_TYPES.PENALTY, d.name, "SANCION: DRIVE THROUGH - CUMPLIR EN BOXES", 0)
-          setFeedback("Drive Through -> " .. d.name)
+        if comp.button("Inv##v3iv" .. i, vec2(32, 20), P.purple) then
+          local _, msg = ledger.openInvestigation(d.name, "INCIDENTE EN PISTA")
+          setFeedback(msg)
         end
         ui.sameLine(0, 3)
-        if comp.button("+5s##v3p5" .. i, vec2(36, 20), P.yellowDark) then
-          events.sendMessage(EVENT_TYPES.PENALTY, d.name, "SANCION: +5 SEGUNDOS POR LIMITES DE PISTA", 0)
-          setFeedback("+5s -> " .. d.name)
+        if comp.button("DT##v3dt" .. i, vec2(32, 20), P.amberDark) then
+          local _, msg = ledger.issuePenalty(d.name, "DRIVE THROUGH", "CUMPLIR EN BOXES")
+          setFeedback(msg)
         end
         ui.sameLine(0, 3)
-        if comp.button("S&G##v3sg" .. i, vec2(38, 20), P.redDark) then
-          events.sendMessage(EVENT_TYPES.PENALTY, d.name, "SANCION: STOP & GO 10s - ENTRAR A BOXES", 0)
-          setFeedback("Stop & Go -> " .. d.name)
+        if comp.button("+5s##v3p5" .. i, vec2(34, 20), P.yellowDark) then
+          local _, msg = ledger.issuePenalty(d.name, "+5 SEGUNDOS", "LIMITES DE PISTA")
+          setFeedback(msg)
         end
         ui.sameLine(0, 3)
-        if comp.button("Adv##v3av" .. i, vec2(36, 20), P.blueDark) then
+        if comp.button("S&G##v3sg" .. i, vec2(36, 20), P.redDark) then
+          local _, msg = ledger.issuePenalty(d.name, "STOP & GO 10s", "ENTRAR A BOXES")
+          setFeedback(msg)
+        end
+        ui.sameLine(0, 3)
+        if comp.button("Adv##v3av" .. i, vec2(34, 20), P.blueDark) then
           events.sendMessage(EVENT_TYPES.INFO, d.name, "ADVERTENCIA: RESPETAR LIMITES DE PISTA", 0)
           setFeedback("Advertencia -> " .. d.name)
         end
@@ -291,16 +297,87 @@ local function drawDriversTab()
 
   comp.safeSpacing(4)
   if comp.button("TRANSMITIR A PISTA", vec2(-1, 32), P.brand, P.textPrimary) then
-    local txt = messageText
-    if selectedType == EVENT_TYPES.PENALTY then
-      txt = (txt == "") and ("SANCION: " .. selectedPenalty) or ("SANCION (" .. selectedPenalty .. "): " .. txt)
-    end
-    if txt ~= "" then
-      events.sendMessage(selectedType, selectedTarget, txt, 0)
-      setFeedback("Enviado a " .. selectedTarget)
+    if selectedType == EVENT_TYPES.PENALTY and selectedTarget ~= "TODOS" then
+      local _, msg = ledger.issuePenalty(selectedTarget, selectedPenalty, messageText)
+      setFeedback(msg)
       messageText = ""
     else
-      setFeedback("Escribe un mensaje antes de transmitir.", true)
+      local txt = messageText
+      if selectedType == EVENT_TYPES.PENALTY then
+        txt = (txt == "") and ("SANCION: " .. selectedPenalty) or ("SANCION (" .. selectedPenalty .. "): " .. txt)
+      end
+      if txt ~= "" then
+        events.sendMessage(selectedType, selectedTarget, txt, 0)
+        setFeedback("Enviado a " .. selectedTarget)
+        messageText = ""
+      else
+        setFeedback("Escribe un mensaje antes de transmitir.", true)
+      end
+    end
+  end
+
+  -- Tabla estructurada de Investigaciones y Sanciones (Steward Ledger)
+  local summaries = ledger.getDriverSummaries()
+  local allEntries = ledger.getEntries()
+  if #summaries > 0 or #allEntries > 0 then
+    comp.safeSpacing(4)
+    ui.separator()
+    comp.sectionTitle(string.format("STEWARD LEDGER (%d registros)", #allEntries), P.accent)
+
+    for _, s in ipairs(summaries) do
+      local parts = {}
+      if s.totalTimeSec > 0 then table.insert(parts, string.format("+%ds", s.totalTimeSec)) end
+      if s.pendingDT > 0 then table.insert(parts, string.format("DT:%d", s.pendingDT)) end
+      if s.pendingSG > 0 then table.insert(parts, string.format("S&G:%d", s.pendingSG)) end
+      if s.investigatingCount > 0 then table.insert(parts, string.format("Inv:%d", s.investigatingCount)) end
+      if s.servedCount > 0 then table.insert(parts, string.format("OK:%d", s.servedCount)) end
+      if (s.warningsCount or 0) > 0 then table.insert(parts, string.format("Adv:%d", s.warningsCount)) end
+      if s.dq then table.insert(parts, "DQ") end
+      if s.overdueCount > 0 then table.insert(parts, "VENCIDA!") end
+      if #parts > 0 then
+        ui.textColored(string.format("%s: %s", s.driver, table.concat(parts, " | ")),
+          s.overdueCount > 0 and P.red or P.textSecondary)
+      end
+    end
+
+    local function renderLedgerRows()
+      for _, e in ipairs(allEntries) do
+        if e.status == ledger.STATUS.INVESTIGATING or e.status == ledger.STATUS.PENDING then
+          local tag = e.status == ledger.STATUS.INVESTIGATING and "[INV]" or (e.overdue and "[VENC]" or "[PEND]")
+          local col = e.overdue and P.red or (e.status == ledger.STATUS.INVESTIGATING and P.purple or P.yellow)
+          local lbl = string.format("%s %s - %s", tag, e.driver, e.label)
+          if #lbl > 30 then lbl = string.sub(lbl, 1, 28) .. ".." end
+          ui.textColored(lbl, col)
+          ui.sameLine(255)
+          if e.status == ledger.STATUS.INVESTIGATING then
+            if comp.button("Sanc##ls" .. e.id, vec2(44, 18), P.redDark) then
+              local _, msg = ledger.issuePenalty(e.driver, selectedPenalty, e.reason, e.id)
+              setFeedback(msg)
+            end
+            ui.sameLine(0, 3)
+            if comp.button("NFA##ln" .. e.id, vec2(38, 18), P.btnNeutral) then
+              local _, msg = ledger.closeInvestigationNFA(e.id)
+              setFeedback(msg)
+            end
+          else
+            if comp.button("OK##lo" .. e.id, vec2(36, 18), P.greenDark) then
+              local _, msg = ledger.markServed(e.id, true)
+              setFeedback(msg)
+            end
+            ui.sameLine(0, 3)
+            if comp.button("Rev##lr" .. e.id, vec2(40, 18), P.btnNeutral) then
+              local _, msg = ledger.revoke(e.id)
+              setFeedback(msg)
+            end
+          end
+        end
+      end
+    end
+
+    if ui.childWindow then
+      pcall(function() ui.childWindow("adm3_ledger", vec2(ui.availableSpaceX(), 105), renderLedgerRows) end)
+    else
+      renderLedgerRows()
     end
   end
 end

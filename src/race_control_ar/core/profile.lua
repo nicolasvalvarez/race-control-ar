@@ -167,6 +167,11 @@ local profile = {
 
   penaltiesCatalog = penaltiesCatalog,
   quickTexts = quickTexts,
+  penalties = {
+    allowServeUnderNeutralization = getBool("PENALTIES", "ALLOW_SERVE_UNDER_NEUTRALIZATION", false),
+    maxLapsToServe = math.max(1, math.floor(getNum("PENALTIES", "MAX_LAPS_TO_SERVE", 3))),
+    autoExportOnReset = getBool("PENALTIES", "AUTO_EXPORT_ON_RESET", true),
+  },
   stewardSteamIds = stewardSteamIds,
   stewardNames = stewardNames,
   passSalt = getVal("STEWARDS", "PASS_SALT", "RCA#2026!"),
