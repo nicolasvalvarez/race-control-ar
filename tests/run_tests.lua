@@ -14,6 +14,10 @@ local mockChatCallbacks = {}
 local mockOnlineHandlers = {}
 local mockTrackId = "monza"
 local mockPlayedAudio = {}
+local mockCars = {
+  [0] = { index = 0, isAdmin = false, isConnected = true, speedKmh = 75, splinePosition = 0.25, racePosition = 2, isInPitlane = false, carId = "safety_car", carName = "Safety Car" },
+  [1] = { index = 1, isAdmin = false, isConnected = true, speedKmh = 75, splinePosition = 0.23, racePosition = 1, isInPitlane = false, carId = "gt3_ferrari", carName = "Ferrari GT3" },
+}
 
 ac = {
   storage = function(tbl)
@@ -22,16 +26,16 @@ ac = {
     return copy
   end,
   getSim = function()
-    return { isOnlineRace = mockOnline, isAdmin = mockIsAdmin, windowWidth = 1920, windowHeight = 1080, carsCount = 2 }
+    return { isOnlineRace = mockOnline, isAdmin = mockIsAdmin, windowWidth = 1920, windowHeight = 1080, carsCount = 2, trackLengthM = 5000 }
   end,
   isAdmin = function() return mockIsAdmin end,
   getUserSteamID = function() return "76561198000000001" end,
   getDriverSteamID = function(i) return i == 0 and "76561198000000001" or "76561198000000099" end,
   getDriverName = function(i) return i == 0 and "PilotoLocal" or "Piloto2" end,
-  getCarID = function() return "safety_car" end,
-  getCarName = function() return "Safety Car" end,
+  getCarID = function(i) local c = mockCars[i or 0]; return (c and c.carId) or "safety_car" end,
+  getCarName = function(i) local c = mockCars[i or 0]; return (c and c.carName) or "Safety Car" end,
   getCarSkinID = function() return "default" end,
-  getCar = function(i) return { index = i or 0, isAdmin = false, isConnected = true, speedKmh = 75, splinePosition = 0.25 } end,
+  getCar = function(i) return mockCars[i or 0] or { index = i or 0, isAdmin = false, isConnected = true, speedKmh = 75, splinePosition = 0.25, racePosition = 0, isInPitlane = false } end,
   getTrackID = function() return mockTrackId end,
   getFolder = function() return "." end,
   FolderID = { ACApps = 1 },
@@ -279,16 +283,147 @@ test("audio routing: VSC and FCY share unified vsc_start/vsc_ending and GREEN us
   assert(race.getActiveFlagSeverity() == events.FLAG_SUBTYPES.GREEN)
   assert(mockPlayedAudio[#mockPlayedAudio].filename:match("green_flag%.wav$") ~= nil)
 
-  -- Verificar que los 3 archivos WAV existen físicamente en audio/ y que fcy_start/fcy_ending fueron removidos
-  for _, name in ipairs({ "vsc_start.wav", "vsc_ending.wav", "green_flag.wav", "verdeverde.wav" }) do
+  -- Verificar que los 3 archivos WAV existen físicamente en audio/ y que los duplicados/sin uso fueron removidos
+  for _, name in ipairs({ "vsc_start.wav", "vsc_ending.wav", "green_flag.wav" }) do
     local f = io.open("src/race_control_ar/audio/" .. name, "rb")
     assert(f ~= nil, "Falta archivo de audio: " .. name)
     f:close()
   end
-  for _, removed in ipairs({ "fcy_start.wav", "fcy_ending.wav" }) do
+  for _, removed in ipairs({ "fcy_start.wav", "fcy_ending.wav", "beep_green_light.wav", "beep_start.wav", "verdeverde.wav" }) do
     local f = io.open("src/race_control_ar/audio/" .. removed, "rb")
-    assert(f == nil, "Archivo duplicado no fue eliminado: " .. removed)
+    assert(f == nil, "Archivo sin uso/duplicado no fue eliminado: " .. removed)
   end
+end)
+
+test("audio category toggles mute only the disabled category", function()
+  local storage = require('core.storage')
+  events.clearAllNotifications()
+  mockPlayedAudio = {}
+  storage.data.soundVscFcy = false
+  storage.data.soundFlags = true
+
+  race.toggleVSC()
+  assert(#mockPlayedAudio == 0) -- VSC silenciado por categoría
+
+  race.relaunchGreen()
+  assert(#mockPlayedAudio == 1 and mockPlayedAudio[1].filename:match("green_flag%.wav$") ~= nil)
+
+  storage.data.soundVscFcy = true
+end)
+
+test("VSC/FCY grace period, overspeed detection, 10s cooldown and SC/pitlane exclusion", function()
+  events.clearAllNotifications()
+  events.clearSessionLog()
+  race.resetForNewSession()
+
+  -- Piloto 1 (GT3) va a 95 km/h bajo VSC 80 km/h; Piloto 0 es Safety Car (debe ignorarse)
+  mockCars[0].speedKmh = 110
+  mockCars[1].speedKmh = 95
+  mockCars[1].isInPitlane = false
+
+  race.toggleVSC()
+  local stGrace = race.getNeutralizationStatus()
+  assert(stGrace.active == true and stGrace.inGrace == true and stGrace.isOverspeed == false)
+
+  -- Durante los 5s de gracia no debe disparar infracciones
+  race.update(4.0)
+  assert(#race.getOverspeedAlerts() == 0)
+
+  -- Al cruzar la gracia (4.0 -> 5.5) solo cuenta 0.5s efectivo (< 1.5s), aún no dispara
+  race.update(1.5)
+  assert(#race.getOverspeedAlerts() == 0)
+
+  -- +1.1s más (1.6s efectivos post-gracia >= 1.5s) -> registra 1 infracción para Piloto2 (no para SC)
+  race.update(1.1)
+  local alerts = race.getOverspeedAlerts()
+  assert(#alerts == 1)
+  assert(alerts[1].driver == "Piloto2" and alerts[1].peakKmh == 95)
+
+  -- Durante cooldown de 10s actualiza pico hacia arriba, nunca hacia abajo
+  mockCars[1].speedKmh = 104
+  race.update(2.0)
+  assert(#race.getOverspeedAlerts() == 1 and race.getOverspeedAlerts()[1].peakKmh == 104)
+  mockCars[1].speedKmh = 70
+  race.update(0.5)
+  mockCars[1].speedKmh = 85
+  race.update(0.5)
+  assert(#race.getOverspeedAlerts() == 1 and race.getOverspeedAlerts()[1].peakKmh == 104)
+
+  -- Si entra a boxes, resetea el acumulador y no registra nuevas infracciones
+  mockCars[1].isInPitlane = true
+  race.update(10.5)
+  assert(#race.getOverspeedAlerts() == 1)
+
+  -- Al finalizar VSC, las alertas permanecen visibles para el comisario hasta limpiarlas
+  race.toggleVSC()
+  race.update(0.2)
+  assert(#race.getOverspeedAlerts() == 1)
+  race.clearOverspeedAlerts()
+  assert(#race.getOverspeedAlerts() == 0)
+
+  mockCars[0].speedKmh = 75
+  mockCars[1].speedKmh = 75
+  mockCars[1].isInPitlane = false
+end)
+
+test("VSC/FCY dual-mode ending countdown auto-triggers GREEN and supports abort", function()
+  events.clearAllNotifications()
+  race.resetForNewSession()
+
+  race.toggleVSC()
+  assert(race.getActiveFlagSeverity() == events.FLAG_SUBTYPES.VSC_START)
+
+  race.startEndingCountdown("VSC", 6.0)
+  assert(race.endingSequence.active == true)
+  assert(race.getActiveFlagSeverity() == events.FLAG_SUBTYPES.VSC_END)
+
+  race.update(3.0)
+  assert(race.endingSequence.active == true)
+  race.update(3.1)
+  assert(race.endingSequence.active == false)
+  assert(race.getActiveFlagSeverity() == events.FLAG_SUBTYPES.GREEN)
+
+  -- Abortar countdown cancela la transición automática
+  race.toggleFCY()
+  race.startEndingCountdown("FCY", 5.0)
+  assert(race.endingSequence.active == true)
+  race.abortEndingCountdown()
+  assert(race.endingSequence.active == false)
+  race.update(6.0)
+  assert(race.getActiveFlagSeverity() == events.FLAG_SUBTYPES.FCY_END)
+end)
+
+test("Safety Car auto-detection and P1 gap telemetry (packBunched)", function()
+  race.resetForNewSession()
+  assert(race.autoDetectSafetyCar() == true)
+  assert(race.sc.designatedDriverIndex == 0)
+
+  -- SC en 0.25, P1 en 0.23 -> 2% de 5000m = 100m <= 150m -> pelotón agrupado
+  local tel = race.getSafetyCarTelemetry()
+  assert(tel.hasLeader == true and tel.leaderName == "Piloto2" and tel.packBunched == true)
+  assert(tel.gapMeters >= 99 and tel.gapMeters <= 101)
+
+  -- P1 a 175m (3.5% de 5000m > 150m) -> NO debe marcar pelotón agrupado
+  mockCars[1].splinePosition = 0.215
+  local telFar = race.getSafetyCarTelemetry()
+  assert(telFar.packBunched == false)
+  mockCars[1].splinePosition = 0.23
+end)
+
+test("banner_widget caps visible banners to 3 with priority Flag > Penalty > Info", function()
+  local banner = require('widgets.banner_widget')
+  local sample = {
+    { type = events.EVENT_TYPES.INFO,    severity = 0, text = "INFO 1", timeReceived = 10 },
+    { type = events.EVENT_TYPES.INFO,    severity = 0, text = "INFO 2", timeReceived = 11 },
+    { type = events.EVENT_TYPES.PENALTY, severity = 0, text = "PEN 1",  timeReceived = 12 },
+    { type = events.EVENT_TYPES.FLAG,    severity = events.FLAG_SUBTYPES.YELLOW, text = "YELLOW", timeReceived = 9 },
+    { type = events.EVENT_TYPES.PENALTY, severity = 0, text = "PEN 2",  timeReceived = 13 },
+  }
+  local vis = banner.selectVisibleBanners(sample, 3)
+  assert(#vis == 3)
+  assert(vis[1].text == "YELLOW")
+  assert(vis[2].text == "PEN 2")
+  assert(vis[3].text == "PEN 1")
 end)
 
 print(string.format("\nUNIT TEST SUMMARY: %d PASSED | %d FAILED", passed, failed))

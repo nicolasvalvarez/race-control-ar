@@ -96,6 +96,7 @@ local function drawContent(dt)
       local lbl = string.format("[%d] %s (%s)%s", i, dName, cName, i == 0 and " - TU" or "")
       if ui.selectable(lbl, i == sc.designatedDriverIndex) then
         sc.designatedDriverIndex = i
+        sc.manualSelection = true
       end
     end
     ui.endCombo()
@@ -106,6 +107,14 @@ local function drawContent(dt)
     local pct = math.floor(((car.splinePosition or 0) % 1.0) * 100)
     ui.textColored(string.format("Vel: %.0f km/h   |   Pista: %d%%   |   Vueltas SC: %d (Salidas: %d)",
       car.speedKmh or 0, pct, sc.currentRunLaps, sc.totalDeployments), P.textSecondary)
+  end
+
+  local tel = race.getSafetyCarTelemetry()
+  if tel.hasLeader then
+    local gapStr = tel.gapMeters and string.format("~%.0f m", tel.gapMeters) or string.format("%.1f%% pista", tel.gapPct * 100)
+    local statusTxt = tel.packBunched and "PELOTON AGRUPADO" or ("Gap a P1: " .. gapStr)
+    ui.textColored(string.format("Líder P1: %s   |   %s", tel.leaderName, statusTxt),
+      tel.packBunched and P.green or P.amber)
   end
 
   ui.separator()

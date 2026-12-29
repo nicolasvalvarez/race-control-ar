@@ -129,10 +129,28 @@ local function drawSettingsTab()
   comp.safeSpacing(4)
   ui.separator()
 
-  -- 3. Audio Global Unificado
+  -- 3. Audio Global Unificado y Categorías
   comp.sectionTitle("AUDIO Y VOLUMEN GLOBAL", P.accent)
   if ui.checkbox("Habilitar Avisos de Radio y Voces", not cfg.soundMuted) then
     cfg.soundMuted = not cfg.soundMuted
+  end
+
+  if not cfg.soundMuted then
+    ui.columns(2, "pilotAudioCats", false)
+    if ui.checkbox("Banderas / SC", cfg.soundFlags ~= false) then
+      cfg.soundFlags = not (cfg.soundFlags ~= false)
+    end
+    if ui.checkbox("Sanciones", cfg.soundPenalties ~= false) then
+      cfg.soundPenalties = not (cfg.soundPenalties ~= false)
+    end
+    ui.nextColumn()
+    if ui.checkbox("VSC / FCY", cfg.soundVscFcy ~= false) then
+      cfg.soundVscFcy = not (cfg.soundVscFcy ~= false)
+    end
+    if ui.checkbox("Semáforo Largada", cfg.soundStartLights ~= false) then
+      cfg.soundStartLights = not (cfg.soundStartLights ~= false)
+    end
+    ui.columns(1)
   end
 
   ui.textColored(string.format("Nivel: %d / 10", cfg.soundLevel or 6), P.textSecondary)

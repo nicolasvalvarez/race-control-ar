@@ -72,6 +72,9 @@ end
 local sc = {
   active                = false,
   designatedDriverIndex = 0,
+  manualSelection       = false,
+  autoDetected          = false,
+  detectTimer           = 0,
   currentRunLaps        = 0,
   totalDeployments      = 0,
   totalLaps             = 0,
@@ -79,6 +82,40 @@ local sc = {
   lastActionMsg         = "",
   lastActionTime        = 0,
 }
+
+-- ── COUNTDOWN OPCIONAL DE VSC/FCY ENDING -> BANDERA VERDE ────────────
+local endingSequence = {
+  active   = false,
+  mode     = nil, -- "VSC" | "FCY"
+  timer    = 0,
+  duration = 0,
+}
+
+local function cancelEndingSequenceSilent()
+  endingSequence.active = false
+  endingSequence.mode = nil
+  endingSequence.timer = 0
+  endingSequence.duration = 0
+end
+
+-- ── MONITOR DE GRACIA Y EXCESO DE VELOCIDAD EN VSC/FCY ───────────────
+local neutState = {
+  flagKey        = "",
+  elapsed        = 0,
+  cars           = {}, -- [carIndex] = { exceedSec, peakKmh, lastReportAt, lastAlertRef }
+  alerts         = {}, -- últimos 20 reportes de infracción para comisarios
+}
+
+local function resetNeutralizationTimers()
+  neutState.flagKey = ""
+  neutState.elapsed = 0
+  neutState.cars = {}
+end
+
+local function resetNeutralizationMonitor()
+  resetNeutralizationTimers()
+  neutState.alerts = {}
+end
 
 local function setSCFeedback(msg)
   sc.lastActionMsg = msg
@@ -103,6 +140,7 @@ end
 
 local function deploySC()
   cancelStartSequenceSilent()
+  cancelEndingSequenceSilent()
   sc.active = true
   sc.totalDeployments = sc.totalDeployments + 1
   sc.currentRunLaps = 0
@@ -119,6 +157,7 @@ end
 
 local function relaunchGreen()
   cancelStartSequenceSilent()
+  cancelEndingSequenceSilent()
   sc.active = false
   events.sendMessage(EVENT_TYPES.FLAG, "TODOS", "BANDERA VERDE - PISTA LIBRE", FLAG_SUBTYPES.GREEN)
   setSCFeedback("Relanzamiento con Bandera Verde")
@@ -126,6 +165,7 @@ end
 
 local function deactivateSC()
   cancelStartSequenceSilent()
+  cancelEndingSequenceSilent()
   sc.active = false
   events.sendMessage(EVENT_TYPES.CLEAR, "TODOS", "", 1)
   setSCFeedback("Safety Car desactivado y pantalla limpia")
@@ -150,6 +190,7 @@ end
 
 local function toggleQuickFlag(flagType)
   cancelStartSequenceSilent()
+  cancelEndingSequenceSilent()
   local cur = getActiveFlagSeverity()
   if flagType == "GREEN" then
     if cur == FLAG_SUBTYPES.GREEN then
@@ -183,6 +224,7 @@ end
 
 local function toggleVSC()
   cancelStartSequenceSilent()
+  cancelEndingSequenceSilent()
   local cur = getActiveFlagSeverity()
   if cur == FLAG_SUBTYPES.VSC_START then
     events.sendMessage(EVENT_TYPES.FLAG, "TODOS", "VIRTUAL SAFETY CAR TERMINANDO - ATENTOS A VERDE", FLAG_SUBTYPES.VSC_END, 0)
@@ -198,6 +240,7 @@ end
 
 local function toggleFCY()
   cancelStartSequenceSilent()
+  cancelEndingSequenceSilent()
   local cur = getActiveFlagSeverity()
   if cur == FLAG_SUBTYPES.FCY_START then
     events.sendMessage(EVENT_TYPES.FLAG, "TODOS", "FULL COURSE YELLOW TERMINANDO", FLAG_SUBTYPES.FCY_END, 0)
@@ -208,6 +251,252 @@ local function toggleFCY()
       string.format("FULL COURSE YELLOW - VELOCIDAD MAXIMA %d KM/H", lim),
       FLAG_SUBTYPES.FCY_START, lim)
     return string.format("FCY activado (Max %d km/h)", lim)
+  end
+end
+
+local function startEndingCountdown(mode, customDuration)
+  if not auth.isAuthorized() then
+    return "Acción bloqueada: usuario no autorizado"
+  end
+  cancelStartSequenceSilent()
+  local cur = getActiveFlagSeverity()
+  local resolvedMode = mode
+  if not resolvedMode then
+    if cur == FLAG_SUBTYPES.VSC_START then resolvedMode = "VSC"
+    elseif cur == FLAG_SUBTYPES.FCY_START then resolvedMode = "FCY"
+    else return "No hay VSC ni FCY activo" end
+  end
+  if resolvedMode ~= "VSC" and resolvedMode ~= "FCY" then
+    return "Modo de neutralización inválido"
+  end
+
+  local dur = tonumber(customDuration)
+  if not dur then
+    pcall(function()
+      math.randomseed(os.time() + math.floor(os.clock() * 1000))
+      math.random()
+    end)
+    local minD = profile.neutralization.endingCountdownMin or 5.0
+    local maxD = profile.neutralization.endingCountdownMax or 10.0
+    dur = minD + math.random() * math.max(0.0, maxD - minD)
+  end
+
+  endingSequence.active = true
+  endingSequence.mode = resolvedMode
+  endingSequence.timer = 0
+  endingSequence.duration = math.max(1.0, dur)
+
+  if resolvedMode == "VSC" then
+    events.sendMessage(EVENT_TYPES.FLAG, "TODOS",
+      string.format("VIRTUAL SAFETY CAR TERMINANDO - VERDE EN %.0FS", endingSequence.duration),
+      FLAG_SUBTYPES.VSC_END, 0)
+    return string.format("VSC Ending -> Verde en %.1fs", endingSequence.duration)
+  else
+    events.sendMessage(EVENT_TYPES.FLAG, "TODOS",
+      string.format("FULL COURSE YELLOW TERMINANDO - VERDE EN %.0FS", endingSequence.duration),
+      FLAG_SUBTYPES.FCY_END, 0)
+    return string.format("FCY Ending -> Verde en %.1fs", endingSequence.duration)
+  end
+end
+
+local function abortEndingCountdown()
+  if not endingSequence.active then return "Sin countdown activo" end
+  cancelEndingSequenceSilent()
+  return "Countdown a Bandera Verde cancelado"
+end
+
+local function autoDetectSafetyCar()
+  if sc.manualSelection then return false end
+  local sim = ac.getSim()
+  if not sim or not sim.carsCount or sim.carsCount <= 0 then return false end
+  for i = 0, sim.carsCount - 1 do
+    local car = ac.getCar(i)
+    if car and car.isConnected ~= false and isCarSafetyCar(i) then
+      sc.designatedDriverIndex = i
+      sc.autoDetected = true
+      return true
+    end
+  end
+  return false
+end
+
+local function getSafetyCarTelemetry()
+  local sim = ac.getSim()
+  local scCar = ac.getCar(sc.designatedDriverIndex)
+  if not sim or not scCar then
+    return { hasLeader = false, packBunched = false }
+  end
+
+  local leaderIdx = nil
+  local bestPos = math.huge
+  for i = 0, (sim.carsCount or 1) - 1 do
+    if i ~= sc.designatedDriverIndex then
+      local c = ac.getCar(i)
+      if c and c.isConnected ~= false and not isCarSafetyCar(i) then
+        local pos = c.racePosition or 0
+        if pos > 0 and pos < bestPos then
+          bestPos = pos
+          leaderIdx = i
+        end
+      end
+    end
+  end
+
+  if leaderIdx == nil then
+    return { hasLeader = false, packBunched = false }
+  end
+
+  local p1Car = ac.getCar(leaderIdx)
+  if not p1Car then return { hasLeader = false, packBunched = false } end
+
+  local scSpline = (scCar.splinePosition or 0) % 1.0
+  local p1Spline = (p1Car.splinePosition or 0) % 1.0
+  -- Distancia que le falta a P1 para alcanzar al SC (0..1)
+  local gapPct = (scSpline - p1Spline) % 1.0
+  if gapPct > 0.5 then gapPct = 1.0 - gapPct end
+
+  local trackLen = sim.trackLengthM or 0
+  local gapMeters = (trackLen > 0) and (gapPct * trackLen) or nil
+  local packBunched
+  if gapMeters ~= nil then
+    packBunched = (gapMeters <= 150.0)
+  else
+    packBunched = (gapPct <= 0.04)
+  end
+
+  return {
+    hasLeader = true,
+    leaderIndex = leaderIdx,
+    leaderName = ac.getDriverName(leaderIdx) or ("Piloto " .. leaderIdx),
+    gapPct = gapPct,
+    gapMeters = gapMeters,
+    packBunched = packBunched,
+  }
+end
+
+local function getNeutralizationStatus()
+  local flagNotif = events.getActiveFlagNotification()
+  if not flagNotif then
+    return { active = false, inGrace = false, graceRemaining = 0, isOverspeed = false, speedLimit = 0 }
+  end
+  local sev = flagNotif.severity
+  if sev ~= FLAG_SUBTYPES.VSC_START and sev ~= FLAG_SUBTYPES.FCY_START then
+    return { active = false, inGrace = false, graceRemaining = 0, isOverspeed = false, speedLimit = 0 }
+  end
+
+  local lim = flagNotif.speedLimit or 0
+  local grace = profile.neutralization.graceSeconds or 5.0
+  local tol = profile.neutralization.speedTolerance or 2.0
+  local elapsed = math.max(neutState.elapsed, os.clock() - (flagNotif.timeReceived or os.clock()))
+  local graceRem = math.max(0.0, grace - elapsed)
+  local inGrace = graceRem > 0.0
+
+  local localCar = ac.getCar(0)
+  local curSpd = (localCar and localCar.speedKmh) or 0
+  local isOverspeed = (not inGrace) and (lim > 0) and (curSpd > (lim + tol))
+
+  return {
+    active = true,
+    mode = (sev == FLAG_SUBTYPES.VSC_START) and "VSC" or "FCY",
+    speedLimit = lim,
+    graceRemaining = graceRem,
+    inGrace = inGrace,
+    currentSpeed = curSpd,
+    isOverspeed = isOverspeed,
+  }
+end
+
+local function updateNeutralizationMonitor(dt)
+  local flagNotif = events.getActiveFlagNotification()
+  if not flagNotif or
+     (flagNotif.severity ~= FLAG_SUBTYPES.VSC_START and flagNotif.severity ~= FLAG_SUBTYPES.FCY_START) or
+     (flagNotif.speedLimit or 0) <= 0 then
+    if neutState.flagKey ~= "" then
+      -- Conservar neutState.alerts al terminar VSC/FCY para que el comisario pueda revisarlos
+      resetNeutralizationTimers()
+    end
+    return
+  end
+
+  local key = string.format("%d|%.3f|%d", flagNotif.severity, flagNotif.timeReceived or 0, flagNotif.speedLimit or 0)
+  if neutState.flagKey ~= key then
+    resetNeutralizationMonitor()
+    neutState.flagKey = key
+  end
+
+  neutState.elapsed = neutState.elapsed + dt
+  local grace = profile.neutralization.graceSeconds or 5.0
+  if neutState.elapsed < grace then return end
+
+  local effectiveDt = math.min(dt, neutState.elapsed - grace)
+  if effectiveDt <= 0 then return end
+
+  if not auth.isAuthorized() then return end
+
+  local sim = ac.getSim()
+  if not sim or not sim.carsCount then return end
+
+  local lim = flagNotif.speedLimit
+  local tol = profile.neutralization.speedTolerance or 2.0
+  local minDur = profile.neutralization.overspeedDuration or 1.5
+  local cooldown = profile.neutralization.overspeedCooldown or 10.0
+  local modeLabel = (flagNotif.severity == FLAG_SUBTYPES.VSC_START) and "VSC" or "FCY"
+  local now = neutState.elapsed
+
+  for i = 0, sim.carsCount - 1 do
+    local car = ac.getCar(i)
+    if car and car.isConnected ~= false and not car.isInPitlane and not isCarSafetyCar(i) then
+      local spd = car.speedKmh or 0
+      local st = neutState.cars[i]
+      if not st then
+        st = { exceedSec = 0, peakKmh = 0, lastReportAt = -999, lastAlertRef = nil }
+        neutState.cars[i] = st
+      end
+
+      if spd > (lim + tol) then
+        st.exceedSec = st.exceedSec + effectiveDt
+        if spd > st.peakKmh then
+          st.peakKmh = spd
+        end
+        if st.lastAlertRef and (now - st.lastReportAt) < cooldown then
+          local curPeakInt = math.floor(spd + 0.5)
+          if curPeakInt > (st.lastAlertRef.peakKmh or 0) then
+            st.lastAlertRef.peakKmh = curPeakInt
+          end
+        end
+
+        if st.exceedSec >= minDur and (now - st.lastReportAt) >= cooldown then
+          local drv = ac.getDriverName(i) or ("Piloto " .. i)
+          local peakInt = math.floor(st.peakKmh + 0.5)
+          local msg = string.format("EXCESO %s: %s (Pico %d km/h | Lim %d km/h)", modeLabel, drv, peakInt, lim)
+          events.logStewardAlert(drv, msg, lim)
+
+          local entry = {
+            driver = drv,
+            carIndex = i,
+            mode = modeLabel,
+            peakKmh = peakInt,
+            speedLimit = lim,
+            time = os.clock(),
+          }
+          table.insert(neutState.alerts, 1, entry)
+          if #neutState.alerts > 20 then
+            table.remove(neutState.alerts)
+          end
+          st.lastAlertRef = entry
+          st.lastReportAt = now
+          st.exceedSec = 0
+          st.peakKmh = spd
+        end
+      else
+        st.exceedSec = 0
+        st.peakKmh = 0
+      end
+    elseif neutState.cars[i] then
+      -- Resetear acumulador si el auto entra a boxes o se desconecta
+      neutState.cars[i].exceedSec = 0
+      neutState.cars[i].peakKmh = 0
+    end
   end
 end
 
@@ -228,7 +517,12 @@ end
 
 local function resetForNewSession()
   cancelStartSequenceSilent()
+  cancelEndingSequenceSilent()
+  resetNeutralizationMonitor()
   sc.active = false
+  sc.manualSelection = false
+  sc.autoDetected = false
+  sc.detectTimer = 0
   sc.currentRunLaps = 0
   sc.totalDeployments = 0
   sc.totalLaps = 0
@@ -237,6 +531,24 @@ end
 
 local function update(dt)
   updateStartSequence(dt)
+
+  if endingSequence.active then
+    endingSequence.timer = endingSequence.timer + dt
+    if endingSequence.timer >= endingSequence.duration then
+      cancelEndingSequenceSilent()
+      relaunchGreen()
+    end
+  end
+
+  updateNeutralizationMonitor(dt)
+
+  if not sc.autoDetected and not sc.manualSelection then
+    sc.detectTimer = sc.detectTimer - dt
+    if sc.detectTimer <= 0 then
+      autoDetectSafetyCar()
+      sc.detectTimer = 3.0
+    end
+  end
 
   local activeSev = getActiveFlagSeverity()
   if activeSev == FLAG_SUBTYPES.PACE_CAR then
@@ -264,8 +576,17 @@ return {
   startAutomatedSequence = startAutomatedSequence,
   abortStartSequence = abortStartSequence,
   cancelStartSequenceSilent = cancelStartSequenceSilent,
+  endingSequence = endingSequence,
+  startEndingCountdown = startEndingCountdown,
+  abortEndingCountdown = abortEndingCountdown,
+  cancelEndingSequenceSilent = cancelEndingSequenceSilent,
+  getNeutralizationStatus = getNeutralizationStatus,
+  getOverspeedAlerts = function() return neutState.alerts end,
+  clearOverspeedAlerts = function() neutState.alerts = {} end,
   sc = sc,
   isCarSafetyCar = isCarSafetyCar,
+  autoDetectSafetyCar = autoDetectSafetyCar,
+  getSafetyCarTelemetry = getSafetyCarTelemetry,
   deploySC = deploySC,
   recallSC = recallSC,
   relaunchGreen = relaunchGreen,

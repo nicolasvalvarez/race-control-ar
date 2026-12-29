@@ -125,6 +125,14 @@ local redMin = getNum("START_LIGHTS", "RED_MIN", 2.0)
 local redMax = getNum("START_LIGHTS", "RED_MAX", 4.5)
 if redMax < redMin then redMax = redMin + 1.0 end
 
+local graceSeconds = math.max(0.0, getNum("NEUTRALIZATION", "GRACE_SECONDS", 5.0))
+local speedTolerance = math.max(0.0, getNum("NEUTRALIZATION", "SPEED_TOLERANCE", 2.0))
+local overspeedDuration = math.max(0.2, getNum("NEUTRALIZATION", "OVERSPEED_DURATION", 1.5))
+local overspeedCooldown = math.max(2.0, getNum("NEUTRALIZATION", "OVERSPEED_COOLDOWN", 10.0))
+local endingMin = math.max(2.0, getNum("NEUTRALIZATION", "ENDING_COUNTDOWN_MIN", 5.0))
+local endingMax = getNum("NEUTRALIZATION", "ENDING_COUNTDOWN_MAX", 10.0)
+if endingMax < endingMin then endingMax = endingMin end
+
 local leagueName = getVal("BRANDING", "LEAGUE_NAME", "Race Control Argentina")
 
 local profile = {
@@ -149,6 +157,12 @@ local profile = {
     defaultVscLimit = math.floor(getNum("NEUTRALIZATION", "DEFAULT_VSC_LIMIT", 80)),
     defaultFcyLimit = math.floor(getNum("NEUTRALIZATION", "DEFAULT_FCY_LIMIT", 80)),
     speedPresets = speedPresets,
+    graceSeconds = graceSeconds,
+    speedTolerance = speedTolerance,
+    overspeedDuration = overspeedDuration,
+    overspeedCooldown = overspeedCooldown,
+    endingCountdownMin = endingMin,
+    endingCountdownMax = endingMax,
   },
 
   penaltiesCatalog = penaltiesCatalog,

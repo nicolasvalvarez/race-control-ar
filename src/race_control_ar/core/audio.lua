@@ -17,9 +17,20 @@ local function stop()
   end
 end
 
-local function play(file, volumeScale)
+local function isCategoryEnabled(category)
+  if category == "flags" then return cfg.soundFlags ~= false end
+  if category == "vsc_fcy" then return cfg.soundVscFcy ~= false end
+  if category == "penalties" then return cfg.soundPenalties ~= false end
+  if category == "start_lights" then return cfg.soundStartLights ~= false end
+  return true
+end
+
+local function play(file, volumeScale, category)
   if not file or #file == 0 then return end
   if cfg.soundMuted or (cfg.soundLevel ~= nil and cfg.soundLevel <= 0) then
+    return
+  end
+  if not isCategoryEnabled(category) then
     return
   end
 

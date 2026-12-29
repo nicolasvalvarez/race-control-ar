@@ -6,6 +6,7 @@ local anim    = require('core.anim')
 local profile = require('core.profile')
 local storage = require('core.storage')
 local events  = require('core.events')
+local race    = require('core.race_state')
 
 local P = theme.PALETTE
 local FONTS = theme.FONTS
@@ -16,6 +17,7 @@ local FLAG_SUBTYPES = events.FLAG_SUBTYPES
 
 local BASE_W = 640
 local BASE_H = 74
+local MAX_VISIBLE_BANNERS = 3
 
 local INF_DURATION = math.huge
 
@@ -33,10 +35,13 @@ local function getDuration(msgType, severity)
       return profile.startLights.greenDuration or 5.0
     elseif severity == FLAG_SUBTYPES.SEMAFORO_ROJO then
       return 15.0 -- Timeout de seguridad si el comisario se desconecta durante la largada
+    elseif severity == FLAG_SUBTYPES.VSC_END or severity == FLAG_SUBTYPES.FCY_END then
+      if race.endingSequence.active and (race.endingSequence.duration or 0) > 0 then
+        return math.max(8.0, race.endingSequence.duration + 0.5)
+      end
+      return math.max(8.0, (profile.neutralization.endingCountdownMax or 10.0) + 0.5)
     elseif severity == FLAG_SUBTYPES.GREEN or
            severity == FLAG_SUBTYPES.PACE_CAR_END or
-           severity == FLAG_SUBTYPES.VSC_END or
-           severity == FLAG_SUBTYPES.FCY_END or
            severity == FLAG_SUBTYPES.ALERT then
       return 8.0
     elseif severity == FLAG_SUBTYPES.VUELTA_PREVIA then
@@ -118,18 +123,27 @@ local function drawBroadcastCard(x, y, w, h, scale, notif, opacityMult, duration
   local now = os.clock()
   local pulse = shouldFlash and (math.sin(now * 6.5) * 0.5 + 0.5) or 0
 
-  -- Monitor de velocidad límite en VSC / FCY
+  -- Monitor de velocidad límite en VSC / FCY (con período de gracia configurable)
   local speedLimit = notif.speedLimit or 0
   local isSpeedZone = (notif.type == EVENT_TYPES.FLAG and
     (notif.severity == FLAG_SUBTYPES.VSC_START or notif.severity == FLAG_SUBTYPES.FCY_START) and
     speedLimit > 0)
   local currentSpeed = 0
   local isSpeeding = false
+  local inGrace = false
+  local graceRemaining = 0
   if isSpeedZone then
+    local neut = race.getNeutralizationStatus()
+    local tol = profile.neutralization.speedTolerance or 2.0
     local car = ac.getCar(0)
-    if car then
-      currentSpeed = car.speedKmh or 0
-      isSpeeding = currentSpeed > (speedLimit + 2.0)
+    currentSpeed = (car and car.speedKmh) or 0
+    if notif._isPreview then
+      inGrace = false
+      isSpeeding = currentSpeed > (speedLimit + tol)
+    else
+      inGrace = neut.active and neut.inGrace
+      graceRemaining = neut.graceRemaining or 0
+      isSpeeding = (not inGrace) and (currentSpeed > (speedLimit + tol))
     end
   end
 
@@ -167,14 +181,21 @@ local function drawBroadcastCard(x, y, w, h, scale, notif, opacityMult, duration
     local pillY = y + 8 * scale
     local pillBg = isSpeeding
       and rgbm(0.88, 0.10, 0.12, 0.95 * opacityMult)
-      or rgbm(0.11, 0.14, 0.20, 0.95 * opacityMult)
+      or (inGrace and rgbm(0.42, 0.28, 0.04, 0.95 * opacityMult) or rgbm(0.11, 0.14, 0.20, 0.95 * opacityMult))
 
     ui.drawRectFilled(vec2(pillX, pillY), vec2(pillX + pillW, pillY + pillH), pillBg, 4 * scale)
     ui.drawRect(vec2(pillX, pillY), vec2(pillX + pillW, pillY + pillH),
       isSpeeding and rgbm(1, 0.4, 0.4, opacityMult) or accentCol, 4 * scale, 1.5)
 
     ui.pushDWriteFont(FONTS.archivo_black)
-    local topTxt = isSpeeding and "EXCESO VEL." or string.format("MAX %d KM/H", speedLimit)
+    local topTxt
+    if isSpeeding then
+      topTxt = "EXCESO VEL."
+    elseif inGrace then
+      topTxt = string.format("GRACIA %.1fs", graceRemaining)
+    else
+      topTxt = string.format("MAX %d KM/H", speedLimit)
+    end
     local topSz = fontsize(8.5 * scale)
     local tm = ui.measureDWriteText(topTxt, topSz)
     ui.dwriteDrawText(topTxt, topSz, vec2(pillX + (pillW - tm.x) / 2, pillY + 4 * scale), rgbm(1, 1, 1, opacityMult))
@@ -186,7 +207,7 @@ local function drawBroadcastCard(x, y, w, h, scale, notif, opacityMult, duration
     local sm = ui.measureDWriteText(spdTxt, spdSz)
     ui.dwriteDrawText(spdTxt, spdSz,
       vec2(pillX + (pillW - sm.x) / 2, pillY + pillH - sm.y - 4 * scale),
-      isSpeeding and rgbm(1, 1, 0.3, opacityMult) or rgbm(0.25, 0.95, 0.45, opacityMult))
+      isSpeeding and rgbm(1, 1, 0.3, opacityMult) or (inGrace and rgbm(1.0, 0.86, 0.35, opacityMult) or rgbm(0.25, 0.95, 0.45, opacityMult)))
     ui.popDWriteFont()
     rightReserved = pillW + 20 * scale
   elseif duration < INF_DURATION then
@@ -261,6 +282,33 @@ local function drawBroadcastCard(x, y, w, h, scale, notif, opacityMult, duration
   end
 end
 
+local function getBannerPriority(notif)
+  if notif.type == EVENT_TYPES.FLAG then return 3 end
+  if notif.type == EVENT_TYPES.PENALTY or notif.type == EVENT_TYPES.FORMATION then return 2 end
+  return 1
+end
+
+local function selectVisibleBanners(allNotifs, maxCount)
+  local list = {}
+  for _, n in ipairs(allNotifs or {}) do
+    if not (n.type == EVENT_TYPES.FLAG and events.isSemaforoSubtype(n.severity)) and n.text and #n.text > 0 then
+      table.insert(list, n)
+    end
+  end
+  table.sort(list, function(a, b)
+    local pa, pb = getBannerPriority(a), getBannerPriority(b)
+    if pa ~= pb then return pa > pb end
+    return (a.timeReceived or 0) > (b.timeReceived or 0)
+  end)
+  local cap = maxCount or MAX_VISIBLE_BANNERS
+  if #list > cap then
+    local trimmed = {}
+    for i = 1, cap do trimmed[i] = list[i] end
+    return trimmed
+  end
+  return list
+end
+
 local lastTrackedX, lastTrackedY = -1, -1
 
 local function renderWindow(dt)
@@ -283,13 +331,8 @@ local function renderWindow(dt)
   local spacing = 8 * scale
   local pad = 4
 
-  -- Filtrar solo notificaciones de banner (excluir semáforos, que tienen su propio widget arrastrable)
-  local banners = {}
-  for _, n in ipairs(events.getActiveNotifications()) do
-    if not (n.type == EVENT_TYPES.FLAG and events.isSemaforoSubtype(n.severity)) and n.text and #n.text > 0 then
-      table.insert(banners, n)
-    end
-  end
+  -- Seleccionar hasta MAX_VISIBLE_BANNERS priorizados (Bandera > Sanción > Aviso)
+  local banners = selectVisibleBanners(events.getActiveNotifications(), MAX_VISIBLE_BANNERS)
 
   if #banners == 0 then
     if storage.runtime.previewMode then
@@ -300,12 +343,13 @@ local function renderWindow(dt)
         text = "ARRASTRA ESTE BANNER CON EL MOUSE PARA UBICARLO",
         speedLimit = cfg.vscSpeedLimit or 80,
         timeReceived = os.clock() - 2.0,
+        _isPreview = true,
       }
       ui.dummy(vec2(w + pad * 2, h + pad * 2))
       drawBroadcastCard(pad, pad, w, h, scale, sample, cfg.bannerOpacity or 0.94, 10.0)
     else
-      -- Reservar tamaño mínimo invisible para mantener posición guardada de la ventana
-      ui.dummy(vec2(w + pad * 2, h + pad * 2))
+      -- Tamaño mínimo 1x1 cuando está vacío para evitar bloquear clics (click-through)
+      ui.dummy(vec2(1, 1))
     end
     return
   end
@@ -333,4 +377,5 @@ return {
   update = update,
   renderWindow = renderWindow,
   getDuration = getDuration,
+  selectVisibleBanners = selectVisibleBanners,
 }

@@ -94,17 +94,46 @@ local function drawTrackTab()
   comp.safeSpacing(2)
   ui.columns(2, "adm3Neut", false)
   local isVSC = (curSev == FLAG_SUBTYPES.VSC_START)
-  if comp.button(isVSC and "VSC ACTIVO\n(TERMINAR)" or string.format("ACTIVAR VSC\n(Max %d km/h)", cfg.vscSpeedLimit),
+  if comp.button(isVSC and "VSC ACTIVO\n(TERMINAR MANUAL)" or string.format("ACTIVAR VSC\n(Max %d km/h)", cfg.vscSpeedLimit),
       vec2(-1, 36), isVSC and P.yellow or P.amberDark, isVSC and P.textDark or P.textPrimary) then
     setFeedback(race.toggleVSC())
   end
   ui.nextColumn()
   local isFCY = (curSev == FLAG_SUBTYPES.FCY_START)
-  if comp.button(isFCY and "FCY ACTIVO\n(TERMINAR)" or string.format("ACTIVAR FCY\n(Max %d km/h)", cfg.fcySpeedLimit),
+  if comp.button(isFCY and "FCY ACTIVO\n(TERMINAR MANUAL)" or string.format("ACTIVAR FCY\n(Max %d km/h)", cfg.fcySpeedLimit),
       vec2(-1, 36), isFCY and P.yellow or P.amberDark, isFCY and P.textDark or P.textPrimary) then
     setFeedback(race.toggleFCY())
   end
   ui.columns(1)
+
+  -- Modo dual: countdown sincronizado VSC/FCY Ending -> Bandera Verde
+  if race.endingSequence.active then
+    local rem = math.max(0, race.endingSequence.duration - race.endingSequence.timer)
+    if comp.button(string.format("ABORTAR %s ENDING -> VERDE (%.1fs)", race.endingSequence.mode or "VSC", rem),
+        vec2(-1, 26), P.red, P.textPrimary) then
+      setFeedback(race.abortEndingCountdown())
+    end
+  elseif isVSC or isFCY then
+    local mode = isVSC and "VSC" or "FCY"
+    local minD = profile.neutralization.endingCountdownMin or 5.0
+    local maxD = profile.neutralization.endingCountdownMax or 10.0
+    if comp.button(string.format("TERMINAR %s CON COUNTDOWN -> VERDE (%.0f-%.0fs)", mode, minD, maxD),
+        vec2(-1, 26), P.greenDark, P.textPrimary) then
+      setFeedback(race.startEndingCountdown(mode))
+    end
+  end
+
+  -- Alerta rápida de excesos de velocidad detectados en VSC/FCY (se conserva hasta limpiar o nueva neutralización)
+  local alerts = race.getOverspeedAlerts()
+  if #alerts > 0 then
+    local latest = alerts[1]
+    ui.textColored(string.format("EXCESO %s (%d): %s — Pico %d km/h (Lim %d)",
+      latest.mode, #alerts, latest.driver, latest.peakKmh, latest.speedLimit), P.red)
+    ui.sameLine(ui.availableSpaceX() - 62)
+    if comp.button("Limpiar##clrSpd", vec2(62, 18), P.btnNeutral) then
+      race.clearOverspeedAlerts()
+    end
+  end
 
   comp.safeSpacing(3)
   ui.separator()

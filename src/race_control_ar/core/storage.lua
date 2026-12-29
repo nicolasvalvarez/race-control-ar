@@ -28,23 +28,31 @@ local HUD_PRESETS = {
 }
 
 local data = ac.storage({
-  soundLevel     = 6,
-  soundMuted     = false,
-  bannerScale    = 1.0,
-  lightsScale    = 1.0,
-  bannerOpacity  = 0.94,
-  bannerPosX     = -1, -- -1 = posición por defecto (centrado arriba)
-  bannerPosY     = -1,
-  lightsPosX     = -1,
-  lightsPosY     = -1,
-  vscSpeedLimit  = profile.neutralization.defaultVscLimit or 80,
-  fcySpeedLimit  = profile.neutralization.defaultFcyLimit or 80,
-  activePreset   = "RACE",
+  soundLevel       = 6,
+  soundMuted       = false,
+  soundFlags       = true,
+  soundVscFcy      = true,
+  soundPenalties   = true,
+  soundStartLights = true,
+  bannerScale      = 1.0,
+  lightsScale      = 1.0,
+  bannerOpacity    = 0.94,
+  bannerPosX       = -1, -- -1 = posición por defecto (centrado arriba)
+  bannerPosY       = -1,
+  lightsPosX       = -1,
+  lightsPosY       = -1,
+  vscSpeedLimit    = profile.neutralization.defaultVscLimit or 80,
+  fcySpeedLimit    = profile.neutralization.defaultFcyLimit or 80,
+  activePreset     = "RACE",
 })
 
 -- Sanitización defensiva
 if data.soundLevel == nil or data.soundLevel < 0 or data.soundLevel > 10 then data.soundLevel = 6 end
 if data.soundMuted == nil then data.soundMuted = false end
+if data.soundFlags == nil then data.soundFlags = true end
+if data.soundVscFcy == nil then data.soundVscFcy = true end
+if data.soundPenalties == nil then data.soundPenalties = true end
+if data.soundStartLights == nil then data.soundStartLights = true end
 if data.bannerScale == nil or data.bannerScale < 0.5 or data.bannerScale > 2.0 then data.bannerScale = 1.0 end
 if data.lightsScale == nil or data.lightsScale < 0.5 or data.lightsScale > 2.0 then data.lightsScale = 1.0 end
 if data.bannerOpacity == nil or data.bannerOpacity < 0.30 or data.bannerOpacity > 1.0 then data.bannerOpacity = 0.94 end
@@ -159,6 +167,10 @@ end
 local function resetDefaults()
   data.soundLevel = 6
   data.soundMuted = false
+  data.soundFlags = true
+  data.soundVscFcy = true
+  data.soundPenalties = true
+  data.soundStartLights = true
   applyPreset("RACE")
   data.vscSpeedLimit = profile.neutralization.defaultVscLimit or 80
   data.fcySpeedLimit = profile.neutralization.defaultFcyLimit or 80

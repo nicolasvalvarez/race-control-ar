@@ -168,27 +168,31 @@ end
 
 local function playAudioForMessage(msgType, severity)
   if msgType == EVENT_TYPES.PENALTY then
-    audio.play('penalty.wav', 1.0)
+    audio.play('penalty.wav', 1.0, "penalties")
     return
   end
 
   if msgType == EVENT_TYPES.FLAG then
     if severity == FLAG_SUBTYPES.PACE_CAR or severity == FLAG_SUBTYPES.ALERT then
-      audio.play('as.wav', 1.0)
+      audio.play('as.wav', 1.0, "flags")
     elseif severity == FLAG_SUBTYPES.PACE_CAR_END then
-      audio.play('safety_car_this_lap.wav', 1.0)
+      audio.play('safety_car_this_lap.wav', 1.0, "flags")
     elseif severity == FLAG_SUBTYPES.SEMAFORO_ROJO then
-      audio.play('beep_red_light.wav', 0.08)
+      audio.play('beep_red_light.wav', 0.08, "start_lights")
     elseif severity == FLAG_SUBTYPES.GREEN then
-      audio.play('green_flag.wav', 0.30)
+      audio.play('green_flag.wav', 0.30, "flags")
     elseif severity == FLAG_SUBTYPES.VUELTA_PREVIA then
-      audio.play('vuelta_previa.wav', 1.0)
+      audio.play('vuelta_previa.wav', 1.0, "flags")
     elseif severity == FLAG_SUBTYPES.VSC_START or severity == FLAG_SUBTYPES.FCY_START then
-      audio.play('vsc_start.wav', 0.30)
+      audio.play('vsc_start.wav', 0.30, "vsc_fcy")
     elseif severity == FLAG_SUBTYPES.VSC_END or severity == FLAG_SUBTYPES.FCY_END then
-      audio.play('vsc_ending.wav', 0.25)
+      audio.play('vsc_ending.wav', 0.25, "vsc_fcy")
     end
   end
+end
+
+local function logStewardAlert(target, text, speedLimit)
+  addLogEntry(EVENT_TYPES.SYSTEM, 0, target or "TODOS", text or "", speedLimit or 0, true)
 end
 
 local function processMessage(data, silent)
@@ -525,6 +529,7 @@ return {
   getActiveSemaforoNotification = getActiveSemaforoNotification,
   getSessionLog = function() return sessionLog end,
   clearSessionLog = function() sessionLog = {} end,
+  logStewardAlert = logStewardAlert,
   exportLog = exportLog,
   clearNotification = clearNotification,
   clearAllNotifications = clearAllNotifications,
