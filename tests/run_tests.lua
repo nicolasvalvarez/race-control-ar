@@ -13,6 +13,7 @@ local mockIsAdmin = false
 local mockChatCallbacks = {}
 local mockOnlineHandlers = {}
 local mockTrackId = "monza"
+local mockPlayedAudio = {}
 
 ac = {
   storage = function(tbl)
@@ -52,7 +53,21 @@ ac = {
   warn = function() end,
   error = function() end,
   debug = function() end,
-  AudioEvent = { fromFile = function() return nil end },
+  AudioEvent = {
+    fromFile = function(opts)
+      local fname = opts and opts.filename or ""
+      local ev = {
+        filename = fname,
+        volume = 1.0,
+        isValid = function() return true end,
+        start = function(self)
+          table.insert(mockPlayedAudio, { filename = self.filename, volume = self.volume })
+        end,
+        stop = function() end,
+      }
+      return ev
+    end,
+  },
 }
 
 ui = {
@@ -229,6 +244,42 @@ end)
 
 test("race_state detects official Safety Car vehicle", function()
   assert(race.isCarSafetyCar(0) == true)
+end)
+
+test("audio routing: VSC and FCY share unified vsc_start/vsc_ending and GREEN uses green_flag", function()
+  events.clearAllNotifications()
+  mockPlayedAudio = {}
+
+  race.toggleVSC()
+  assert(race.getActiveFlagSeverity() == events.FLAG_SUBTYPES.VSC_START)
+  assert(mockPlayedAudio[#mockPlayedAudio].filename:match("vsc_start%.wav$") ~= nil)
+
+  race.toggleVSC()
+  assert(race.getActiveFlagSeverity() == events.FLAG_SUBTYPES.VSC_END)
+  assert(mockPlayedAudio[#mockPlayedAudio].filename:match("vsc_ending%.wav$") ~= nil)
+
+  race.toggleFCY()
+  assert(race.getActiveFlagSeverity() == events.FLAG_SUBTYPES.FCY_START)
+  assert(mockPlayedAudio[#mockPlayedAudio].filename:match("vsc_start%.wav$") ~= nil)
+
+  race.toggleFCY()
+  assert(race.getActiveFlagSeverity() == events.FLAG_SUBTYPES.FCY_END)
+  assert(mockPlayedAudio[#mockPlayedAudio].filename:match("vsc_ending%.wav$") ~= nil)
+
+  race.relaunchGreen()
+  assert(race.getActiveFlagSeverity() == events.FLAG_SUBTYPES.GREEN)
+  assert(mockPlayedAudio[#mockPlayedAudio].filename:match("green_flag%.wav$") ~= nil)
+
+  -- Verificar que los 3 archivos WAV existen físicamente en audio/ y que fcy_start/fcy_ending fueron removidos
+  for _, name in ipairs({ "vsc_start.wav", "vsc_ending.wav", "green_flag.wav", "verdeverde.wav" }) do
+    local f = io.open("src/race_control_ar/audio/" .. name, "rb")
+    assert(f ~= nil, "Falta archivo de audio: " .. name)
+    f:close()
+  end
+  for _, removed in ipairs({ "fcy_start.wav", "fcy_ending.wav" }) do
+    local f = io.open("src/race_control_ar/audio/" .. removed, "rb")
+    assert(f == nil, "Archivo duplicado no fue eliminado: " .. removed)
+  end
 end)
 
 print(string.format("\nUNIT TEST SUMMARY: %d PASSED | %d FAILED", passed, failed))

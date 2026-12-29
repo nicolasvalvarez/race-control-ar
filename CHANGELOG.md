@@ -4,6 +4,15 @@ Todos los cambios relevantes de **Race Control Argentina** se documentarán en e
 
 El formato sigue las convenciones de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.1.1] - 2026-12-29
+
+### Changed
+- **Audios de alertas de control de carrera (`src/race_control_ar/audio/`)**: reemplazados `vsc_start.wav` (990 Hz, 3 pulsos limpios), `vsc_ending.wav` (660 Hz continuo) y agregado `green_flag.wav` (1320 Hz para Bandera Verde), todos en WAV PCM 16-bit Mono 44100 Hz sin clipping ni ruido.
+- **Unificación sonora VSC / FCY (`core/events.lua`)**: `VSC_START` y `FCY_START` comparten `vsc_start.wav`; `VSC_END` y `FCY_END` comparten `vsc_ending.wav`, manteniendo diferenciada toda la interfaz y lógica de cada neutralización. `GREEN` reproduce `green_flag.wav` (escala `0.30`) y `SEMAFORO_VERDE` conserva `verdeverde.wav`.
+
+### Removed
+- Eliminados los audios duplicados `fcy_start.wav` y `fcy_ending.wav`.
+
 ## [0.1.0] - 2026-12-19
 
 ### Added

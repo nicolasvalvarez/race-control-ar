@@ -128,7 +128,7 @@ if redMax < redMin then redMax = redMin + 1.0 end
 local leagueName = getVal("BRANDING", "LEAGUE_NAME", "Race Control Argentina")
 
 local profile = {
-  version = "0.1.0",
+  version = "0.1.1",
   leagueName = leagueName,
   leagueNameUpper = string.upper(leagueName),
   shortTag = getVal("BRANDING", "SHORT_TAG", "RCA"),
