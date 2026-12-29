@@ -225,21 +225,30 @@ end)
 
 test("race_state automated 3-state start sequence (3s off -> random red -> 5s green -> clear)", function()
   events.clearAllNotifications()
+  mockPlayedAudio = {}
   race.startAutomatedSequence()
   assert(race.startSequence.active == true and race.startSequence.step == 1)
   assert(race.getActiveFlagSeverity() == events.FLAG_SUBTYPES.SEMAFORO_APAGADO)
+  assert(#mockPlayedAudio == 0)
 
   race.update(3.1)
   assert(race.startSequence.step == 2)
   assert(race.getActiveFlagSeverity() == events.FLAG_SUBTYPES.SEMAFORO_ROJO)
+  assert(#mockPlayedAudio == 1 and mockPlayedAudio[1].filename:match("beep_red_light%.wav$") ~= nil)
 
   race.update(5.0)
   assert(race.startSequence.step == 3)
   assert(race.getActiveFlagSeverity() == events.FLAG_SUBTYPES.SEMAFORO_VERDE)
+  assert(#mockPlayedAudio == 1) -- SEMAFORO_VERDE no emite sonido
 
   race.update(5.5)
   assert(race.startSequence.active == false)
   assert(race.getActiveFlagSeverity() == nil)
+
+  -- Botón individual de Semáforo Verde tampoco emite sonido
+  events.sendMessage(events.EVENT_TYPES.FLAG, "TODOS", "LARGADA - ¡VERDE, VERDE, VERDE!", events.FLAG_SUBTYPES.SEMAFORO_VERDE)
+  assert(race.getActiveFlagSeverity() == events.FLAG_SUBTYPES.SEMAFORO_VERDE)
+  assert(#mockPlayedAudio == 1)
 end)
 
 test("race_state detects official Safety Car vehicle", function()

@@ -4,6 +4,11 @@ Todos los cambios relevantes de **Race Control Argentina** se documentarán en e
 
 El formato sigue las convenciones de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.1.2] - 2026-12-29
+
+### Changed
+- **Procedimiento de largada (`core/events.lua`)**: silenciado el evento `SEMAFORO_VERDE` (no emite audio al pasar de rojo a verde), tanto en la secuencia automática como en el botón individual de semáforo verde. El resto del procedimiento (tiempos, animaciones, imágenes, mensajes y sonido `beep_red_light.wav` en rojo) permanece sin cambios.
+
 ## [0.1.1] - 2026-12-29
 
 ### Changed

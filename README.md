@@ -4,7 +4,7 @@
   <p><strong>Suite de Dirección de Carrera, Neutralizaciones y Safety Car para Assetto Corsa (CSP).</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/App-v0.1.1-74ACDF?style=for-the-badge" alt="Version 0.1.1" />
+    <img src="https://img.shields.io/badge/App-v0.1.2-74ACDF?style=for-the-badge" alt="Version 0.1.2" />
     <img src="https://img.shields.io/badge/Assetto%20Corsa-CSP-F6B40E?style=for-the-badge" alt="CSP" />
     <img src="https://img.shields.io/badge/Platform-Windows-0078d6?style=for-the-badge&logo=windows" alt="Windows" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-D8DEE9?style=for-the-badge" alt="MIT License" /></a>
@@ -28,7 +28,7 @@
 
 ## Instalación
 
-1. Descarga `RaceControlArgentina-v0.1.1-CM.zip` desde **Releases**.
+1. Descarga `RaceControlArgentina-v0.1.2-CM.zip` desde **Releases**.
 2. Arrastra el archivo `.zip` a **Content Manager** y haz clic en **Instalar**.
 3. Activa **Race Control Argentina** en *Ajustes → Assetto Corsa → Apps*.
 

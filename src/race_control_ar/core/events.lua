@@ -179,8 +179,6 @@ local function playAudioForMessage(msgType, severity)
       audio.play('safety_car_this_lap.wav', 1.0)
     elseif severity == FLAG_SUBTYPES.SEMAFORO_ROJO then
       audio.play('beep_red_light.wav', 0.08)
-    elseif severity == FLAG_SUBTYPES.SEMAFORO_VERDE then
-      audio.play('verdeverde.wav', 1.0)
     elseif severity == FLAG_SUBTYPES.GREEN then
       audio.play('green_flag.wav', 0.30)
     elseif severity == FLAG_SUBTYPES.VUELTA_PREVIA then
