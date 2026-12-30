@@ -141,20 +141,23 @@ local function drawTrackTab()
 
   -- Semáforo Clásico 3 Estados
   comp.sectionTitle("PROCEDIMIENTO DE LARGADA (SEMAFORO)", P.accent)
-  if not race.startSequence.active then
+  local serverStartRunning = events.isServerScriptActive() and events.isSemaforoSubtype(curSev)
+  if not race.startSequence.active and not serverStartRunning then
     if comp.button("INICIAR LARGADA AUTOMATICA (APAGADO -> ROJO -> VERDE)", vec2(-1, 34), P.greenDark, P.textPrimary) then
       race.startAutomatedSequence()
       setFeedback("Semáforo desplegado (3s -> Rojo aleatorio -> Verde)")
     end
   else
-    local st = race.startSequence.step
-    local stTxt = "En curso..."
-    if st == 1 then
-      stTxt = string.format("Apagado -> Rojo en %.1fs", math.max(0, race.startSequence.redDelay - race.startSequence.timer))
-    elseif st == 2 then
-      stTxt = "ROJO (Timer aleatorio...)"
-    elseif st == 3 then
-      stTxt = "VERDE"
+    local stTxt = "Servidor CSP en curso..."
+    if race.startSequence.active then
+      local st = race.startSequence.step
+      if st == 1 then
+        stTxt = string.format("Apagado -> Rojo en %.1fs", math.max(0, race.startSequence.redDelay - race.startSequence.timer))
+      elseif st == 2 then
+        stTxt = "ROJO (Timer aleatorio...)"
+      elseif st == 3 then
+        stTxt = "VERDE"
+      end
     end
     if comp.button("ABORTAR LARGADA (" .. stTxt .. ")", vec2(-1, 34), P.red, P.textPrimary) then
       race.abortStartSequence()

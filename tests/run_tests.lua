@@ -43,6 +43,7 @@ ac = {
   StructItem = {
     key = function(k) return k end,
     byte = function() return 0 end,
+    uint16 = function() return 0 end,
     uint32 = function() return 0 end,
     string = function() return "" end,
   },
@@ -545,6 +546,113 @@ test("events: enriched log includes lap, sessionTime, issuer, steamId and export
   assert(txtBody:find("+5s", 1, true) ~= nil)
 
   mockCars[1].lapCount = 5
+end)
+
+-- 7. Tests de Fase 3: CSP ServerScript Opcional Autoritativo (server/rca_server.lua)
+test("server/rca_server: auth enforcement, heartbeat, start-lights timer and late-joiner sync", function()
+  local srvBroadcasts = {}
+  local srvSyncSent = {}
+  local srvHbSent = {}
+  local srvHandlers = {}
+
+  -- Salvar handlers/mocks del cliente para aislar el entorno del ServerScript
+  local origOnlineEvent = ac.OnlineEvent
+  local origConfigValues = ac.configValues
+
+  ac.configValues = function(defaults)
+    local out = {}
+    for k, v in pairs(defaults or {}) do out[k] = v end
+    out.stewardSteamIds = "76561198000000001"
+    return out
+  end
+  ac.OnlineEvent = function(schema, cb, ns)
+    local key = schema and schema[1] or "unknown"
+    srvHandlers[key] = cb
+    return function(payload)
+      if key == "rcaHB" then table.insert(srvHbSent, payload)
+      elseif key == "rcaRC" then table.insert(srvBroadcasts, payload)
+      elseif key == "rcaSrvSync" then table.insert(srvSyncSent, payload)
+      end
+    end
+  end
+
+  local okRun, runErr = pcall(function()
+    local chunk, loadErr = loadfile("server/rca_server.lua")
+    assert(chunk ~= nil, "Error cargando server/rca_server.lua: " .. tostring(loadErr))
+    local srv = chunk()
+    srv.init()
+
+    -- Heartbeat inicial emitido
+    assert(#srvHbSent == 1 and srvHbSent[1].active == 1 and srvHbSent[1].tick == 1)
+    srv.update(1.6)
+    assert(#srvHbSent == 2 and srvHbSent[2].tick == 2)
+
+    -- Emisor no autorizado rechazado en rcaRC
+    local unauthSender = { index = 1, isAdmin = false }
+    srvHandlers["rcaRC"](unauthSender, {
+      messageType = srv.EVENT_TYPES.FLAG,
+      severity = srv.FLAG_SUBTYPES.RED,
+      targetDriver = "TODOS",
+      messageText = "FAKE RED",
+      speedLimit = 0,
+    })
+    assert(#srvBroadcasts == 0)
+
+    -- Emisor autorizado por SteamID aceptado en rcaRC (VSC + Sanción)
+    local stewardSender = { index = 0, isAdmin = false }
+    srvHandlers["rcaRC"](stewardSender, {
+      messageType = srv.EVENT_TYPES.FLAG,
+      severity = srv.FLAG_SUBTYPES.VSC_START,
+      targetDriver = "TODOS",
+      messageText = "VSC MAX 80",
+      speedLimit = 80,
+    })
+    srvHandlers["rcaRC"](stewardSender, {
+      messageType = srv.EVENT_TYPES.PENALTY,
+      severity = 0,
+      targetDriver = "Piloto2",
+      messageText = "SANCION: +5s",
+      speedLimit = 0,
+    })
+    assert(#srvBroadcasts == 2)
+    assert(srv.getActiveFlag() ~= nil and srv.getActiveFlag().severity == srv.FLAG_SUBTYPES.VSC_START)
+    assert(#srv.getActivePenalties() == 1)
+
+    -- Sync completo para late-joiner devuelve bandera activa + sanción activa
+    srvHandlers["rcaSrvSync"](unauthSender, { isRequest = 1 })
+    assert(#srvSyncSent == 2)
+    assert(srvSyncSent[1].messageType == srv.EVENT_TYPES.FLAG and srvSyncSent[1].speedLimit == 80)
+    assert(srvSyncSent[2].messageType == srv.EVENT_TYPES.PENALTY and srvSyncSent[2].targetDriver == "Piloto2")
+
+    -- Semáforo de largada en servidor (rcaStartCmd) + cancelación ante bandera roja manual
+    srvHandlers["rcaStartCmd"](unauthSender, { action = 1 })
+    assert(srv.startSeq.active == false)
+    srvHandlers["rcaStartCmd"](stewardSender, { action = 1 })
+    assert(srv.startSeq.active == true and srv.startSeq.step == 1)
+    srv.update(3.1)
+    assert(srv.startSeq.step == 2)
+    srv.update(5.0)
+    assert(srv.startSeq.step == 3)
+    srv.update(5.5)
+    assert(srv.startSeq.active == false)
+
+    -- Bandera Roja manual cancela un semáforo en curso en el servidor
+    srvHandlers["rcaStartCmd"](stewardSender, { action = 1 })
+    assert(srv.startSeq.active == true)
+    srvHandlers["rcaRC"](stewardSender, {
+      messageType = srv.EVENT_TYPES.FLAG,
+      severity = srv.FLAG_SUBTYPES.RED,
+      targetDriver = "TODOS",
+      messageText = "BANDERA ROJA",
+      speedLimit = 0,
+    })
+    assert(srv.startSeq.active == false)
+  end)
+
+  -- Restaurar mocks globales siempre, incluso si un assert falló
+  ac.OnlineEvent = origOnlineEvent
+  ac.configValues = origConfigValues
+  assert(okRun, runErr)
 end)
 
 print(string.format("\nUNIT TEST SUMMARY: %d PASSED | %d FAILED", passed, failed))

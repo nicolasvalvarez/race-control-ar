@@ -21,6 +21,14 @@ local startSequence = {
 }
 
 local function startAutomatedSequence()
+  if not auth.isAuthorized() then return false end
+  -- Si hay ServerScript autoritativo conectado, delegar el timer al servidor (cero jitter)
+  if events.isServerScriptActive() and events.sendServerStartCommand(1) then
+    startSequence.active = false
+    startSequence.step = 0
+    return true
+  end
+
   pcall(function()
     math.randomseed(os.time() + math.floor(os.clock() * 1000))
     math.random(); math.random()
@@ -36,9 +44,15 @@ local function startAutomatedSequence()
   startSequence.greenDuration    = profile.startLights.greenDuration or 5.0
 
   events.sendMessage(EVENT_TYPES.FLAG, "TODOS", "SEMAFORO EN POSICION - PREPARARSE PARA LARGADA", FLAG_SUBTYPES.SEMAFORO_APAGADO)
+  return true
 end
 
 local function abortStartSequence()
+  if events.isServerScriptActive() and events.sendServerStartCommand(2) then
+    startSequence.active = false
+    startSequence.step = 0
+    return
+  end
   if startSequence.active then
     startSequence.active = false
     startSequence.step = 0

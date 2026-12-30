@@ -24,7 +24,7 @@ jobs:
 
       - name: Verify LuaJIT Syntax on All Lua Files
         run: |
-          for f in $(find src tests -name '*.lua'); do
+          for f in $(find src server tests -name '*.lua'); do
             luajit -bl "$f" > /dev/null
           done
 

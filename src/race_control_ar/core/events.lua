@@ -63,6 +63,8 @@ local lastSentChatTime = 0
 local peerEventHandler = nil
 local serverEventHandler = nil
 local syncEventHandler = nil
+local serverSyncEventHandler = nil
+local serverStartCmdHandler = nil
 
 local serverScriptActive = false
 local serverHeartbeatTick = 0
@@ -70,6 +72,8 @@ local lastHeartbeatAt = nil
 local HB_STALE_AFTER_SEC = 4.0
 
 local syncRequested = false
+local serverSyncRequested = false
+local serverSyncWindowUntil = 0
 local warmupTimer = 0
 
 local function formatTimestamp()
@@ -367,7 +371,7 @@ local function processMessage(data, silent, issuer)
     text         = msgTxt,
     severity     = severity,
     speedLimit   = speedLimit,
-    timeReceived = now,
+    timeReceived = now - math.max(0, tonumber(data.elapsedSec) or 0),
   }
 
   table.insert(activeNotifications, message)
@@ -486,6 +490,52 @@ local function init(callback)
     end, ac.SharedNamespace.ServerScript)
   end)
 
+  -- Sync completo de late-joiners desde ServerScript (bandera + tiempo transcurrido + sanciones activas)
+  pcall(function()
+    serverSyncEventHandler = ac.OnlineEvent({
+      ac.StructItem.key("rcaSrvSync"),
+      isRequest    = ac.StructItem.byte(),
+      messageType  = ac.StructItem.byte(),
+      severity     = ac.StructItem.byte(),
+      speedLimit   = ac.StructItem.byte(),
+      elapsedSec   = ac.StructItem.uint16(),
+      targetDriver = ac.StructItem.string(40),
+      messageText  = ac.StructItem.string(120),
+    }, function(_, data)
+      if not data or data.isRequest == 1 then return end
+      -- Solo aceptar paquetes de sync durante la ventana inicial de conexión de este cliente
+      if os.clock() > serverSyncWindowUntil then return end
+      if data.messageType == EVENT_TYPES.FLAG and isPersistentFlag(data.severity) then
+        if not getActiveFlagNotification() then
+          processMessage({
+            messageType  = data.messageType,
+            severity     = data.severity,
+            speedLimit   = data.speedLimit or 0,
+            elapsedSec   = data.elapsedSec or 0,
+            targetDriver = data.targetDriver or "TODOS",
+            messageText  = data.messageText or "",
+          }, true, "SERVIDOR")
+        end
+      elseif data.messageType == EVENT_TYPES.PENALTY then
+        processMessage({
+          messageType  = data.messageType,
+          severity     = data.severity or 0,
+          speedLimit   = data.speedLimit or 0,
+          targetDriver = data.targetDriver or "TODOS",
+          messageText  = data.messageText or "",
+        }, true, "SERVIDOR")
+      end
+    end, ac.SharedNamespace.ServerScript)
+  end)
+
+  -- Comando de semáforo de largada delegado al ServerScript (cuando está activo)
+  pcall(function()
+    serverStartCmdHandler = ac.OnlineEvent({
+      ac.StructItem.key("rcaStartCmd"),
+      action = ac.StructItem.byte(), -- 1 = START, 2 = ABORT
+    }, function() end, ac.SharedNamespace.ServerScript)
+  end)
+
   pcall(function()
     syncEventHandler = ac.OnlineEvent({
       ac.StructItem.key("rcaSync_v3"),
@@ -582,12 +632,22 @@ local function update(dt)
     serverScriptActive = false
   end
 
+  if serverScriptActive and not serverSyncRequested and serverSyncEventHandler then
+    serverSyncRequested = true
+    serverSyncWindowUntil = os.clock() + 4.0
+    pcall(function()
+      serverSyncEventHandler({
+        isRequest = 1, messageType = 0, severity = 0, speedLimit = 0, elapsedSec = 0, targetDriver = "", messageText = "",
+      })
+    end)
+  end
+
   if not syncRequested then
     warmupTimer = warmupTimer + dt
     if warmupTimer >= 2.5 then
       syncRequested = true
       local sim = ac.getSim()
-      if sim and sim.isOnlineRace and syncEventHandler then
+      if sim and sim.isOnlineRace and not serverScriptActive and syncEventHandler then
         pcall(function()
           syncEventHandler({
             isRequest = 1, messageType = 0, severity = 0, speedLimit = 0, messageText = "",
@@ -596,6 +656,15 @@ local function update(dt)
       end
     end
   end
+end
+
+local function sendServerStartCommand(action)
+  if not auth.isAuthorized() then return false end
+  if not serverScriptActive or not serverStartCmdHandler then return false end
+  local ok = pcall(function()
+    serverStartCmdHandler({ action = action })
+  end)
+  return ok
 end
 
 local function clearNotification(index)
@@ -612,6 +681,8 @@ end
 local function resetForNewSession(sessionName)
   clearAllNotifications()
   syncRequested = false
+  serverSyncRequested = false
+  serverSyncWindowUntil = 0
   warmupTimer = 0
   addSessionMarker(sessionName)
 end
@@ -620,6 +691,7 @@ return {
   init = init,
   update = update,
   sendMessage = sendMessage,
+  sendServerStartCommand = sendServerStartCommand,
   processMessage = processMessage,
   getActiveNotifications = function() return activeNotifications end,
   getActiveFlagNotification = getActiveFlagNotification,
