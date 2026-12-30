@@ -4,6 +4,23 @@ Todos los cambios relevantes de **Race Control Argentina** se documentarán en e
 
 El formato sigue las convenciones de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.2.0] - 2026-12-29
+
+### Added
+- **VSC/FCY Automatizado (`core/race_state.lua`, `widgets/banner_widget.lua`, `widgets/admin_window.lua`)**: período de gracia configurable (`GRACE_SECONDS = 5.0`), cuenta regresiva visual en banner, detección de excesos sostenidos (`> limit + 2 km/h` por `> 1.5s`) con cooldown de `10s` por piloto y reporte al comisario (solo aviso visual al piloto), y modo dual para `VSC/FCY Ending` con countdown automático opcional a Bandera Verde.
+- **Steward Ledger y Pit-Tracking (`core/ledger.lua`, `widgets/admin_window.lua`, `widgets/pilot_window.lua`)**: ciclo completo `Bajo Investigación → Sanción → Pendiente / Cumplida / Revocada / NFA`, acumulación de segundos por piloto, detección automática de Drive Through y Stop & Go respetando la regla FIA bajo SC/VSC/FCY (`ALLOW_SERVE_UNDER_NEUTRALIZATION = false`), alerta de vencimiento tras `> 3` vueltas sin cumplir y override manual siempre disponible.
+- **Log de auditoría enriquecido y auto-exportación (`core/events.lua`, `race_control_ar.lua`)**: capacidad ampliada a `1000` eventos con vuelta, tiempo de sesión, emisor atribuido correctamente y SteamID, resumen de sanciones acumuladas en reportes `.txt` y auto-exportación `.csv`/`.txt` al cambiar o reiniciar sesión.
+- **Safety Car inteligente (`core/race_state.lua`, `widgets/sc_window.lua`)**: auto-detección del vehículo oficial (con reintento para late-joiners) y telemetría de distancia al líder P1 (`PELOTON AGRUPADO`).
+- **Audio por categorías (`core/storage.lua`, `core/audio.lua`, `widgets/pilot_window.lua`)**: toggles independientes para `Banderas / SC`, `VSC / FCY`, `Sanciones` y `Semáforo Largada`.
+- **CSP ServerScript opcional autoritativo (`server/rca_server.lua`, `docs/SERVER_SCRIPT.md`)**: heartbeat `rcaHB`, validación de SteamID/admin en servidor, sync completo a late-joiners (`rcaSrvSync` con `elapsedSec` y ventana inicial para no re-mostrar alertas a clientes conectados), timer del semáforo de largada en servidor (`rcaStartCmd`) con cancelación automática ante banderas/limpieza, y relay de telemetría `rcaSpeedRpt`.
+
+### Changed
+- **Banner Broadcast (`widgets/banner_widget.lua`)**: fix de *click-through* (`ui.dummy(1, 1)` cuando está vacío), tope de `3` banners simultáneos priorizados (`Bandera > Sanción > Aviso`) y duración extendida para `VSC_END`/`FCY_END` durante countdowns.
+- **CI (`.github/workflows/tests.yml`)**: verificación de sintaxis LuaJIT extendida a `server/*.lua` y nueva suite de tests unitarios para Fases 1, 2 y 3 en `tests/run_tests.lua`.
+
+### Removed
+- Eliminados 3 archivos de audio sin uso (`beep_green_light.wav`, `beep_start.wav`, `verdeverde.wav`).
+
 ## [0.1.2] - 2026-12-29
 
 ### Changed

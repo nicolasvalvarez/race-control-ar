@@ -136,7 +136,7 @@ if endingMax < endingMin then endingMax = endingMin end
 local leagueName = getVal("BRANDING", "LEAGUE_NAME", "Race Control Argentina")
 
 local profile = {
-  version = "0.1.2",
+  version = "0.2.0",
   leagueName = leagueName,
   leagueNameUpper = string.upper(leagueName),
   shortTag = getVal("BRANDING", "SHORT_TAG", "RCA"),
